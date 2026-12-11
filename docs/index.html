@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maroshell — SSH, SFTP, RDP, VNC and more in one dark terminal for Windows</title>
+<meta name="description" content="Free tabbed, split-pane multi-protocol terminal for Windows: SSH, SFTP, Telnet, Mosh, RDP, VNC, FTP, S3, Serial, WSL.">
+<link rel="icon" href="logo.svg">
+<style>
+:root{--a1:#00e5ff;--a2:#8a5cff}
+*{box-sizing:border-box}body{margin:0;background:#000;color:#c9d1e0;font:16px/1.6 "Segoe UI",system-ui,sans-serif}
+a{color:var(--a1)}header,section,footer{max-width:1000px;margin:0 auto;padding:0 20px}
+.hero{text-align:center;padding:64px 20px 24px;background:radial-gradient(circle at 50% 0,#0b1020 0,#000 65%)}
+.hero img.logo{width:110px;filter:drop-shadow(0 0 28px #00e5ff66)}
+h1{font-size:44px;margin:10px 0 4px;background:linear-gradient(90deg,var(--a1),var(--a2));-webkit-background-clip:text;color:transparent}
+.sub{color:#8d97ab;max-width:640px;margin:0 auto 28px}
+.btn{display:inline-block;padding:14px 30px;border-radius:8px;font-weight:600;text-decoration:none;color:#fff;background:linear-gradient(135deg,#00b7cc,#6d3df0);box-shadow:0 0 30px #00e5ff33}
+.btn:hover{filter:brightness(1.15)}.note{font-size:13px;color:#6b7488;margin-top:12px}
+.shot{width:100%;border:1px solid #1d2335;border-radius:10px;box-shadow:0 0 60px #00e5ff18;margin:30px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:30px 0}
+.card{background:#05060a;border:1px solid #161a26;border-radius:10px;padding:16px}.card b{color:#fff}
+code{background:#10131c;padding:1px 6px;border-radius:4px;color:var(--a1)}
+footer{padding:30px 20px 60px;color:#6b7488;font-size:14px;border-top:1px solid #161a26;margin-top:40px}
+</style>
+</head>
+<body>
+<div class="hero">
+  <img class="logo" src="logo.svg" alt="Maroshell logo">
+  <h1>Maroshell</h1>
+  <p class="sub">One very dark, tabbed terminal for everything you connect to: SSH · SFTP · Telnet · Mosh · RDP · VNC · FTP · S3 · Serial · WSL.</p>
+  <a class="btn" id="dl" href="#">Download for Windows</a>
+  <div class="note" id="ver">Free for personal and commercial use · Windows 10/11 · 64-bit</div>
+</div>
+<section>
+  <img class="shot" src="screenshot.png" alt="Maroshell screenshot">
+  <div class="grid">
+    <div class="card"><b>Saved sessions</b><br>Folders, live online/offline dots, passwords saved encrypted, import / export.</div>
+    <div class="card"><b>Split panes</b><br>Mix SSH, VNC, RDP, local and WSL in one tab. MultiExec types into all at once.</div>
+    <div class="card"><b>SFTP / FTP / S3</b><br>Side-panel file browser with drag-and-drop upload and folder download.</div>
+    <div class="card"><b>RDP &amp; VNC in tabs</b><br>RDP uses Microsoft's own engine (NLA, clipboard). VNC is built in.</div>
+    <div class="card"><b>Macros</b><br>Record keystrokes, edit, replay with delays.</div>
+    <div class="card"><b>Copy &amp; paste that just works</b><br>Select to copy, right-click to paste.</div>
+  </div>
+  <h2>Install</h2>
+  <p>Run <code>Maroshell-Setup-x.y.z.exe</code>. It does not need admin rights. The installer is not code-signed yet, so Windows SmartScreen may warn: click <b>More info → Run anyway</b>. To verify your download, compare its SHA-256 with <code>SHA256SUMS.txt</code> on the release page.</p>
+  <h2>License</h2>
+  <p>Free to use, personal or commercial. You may not sell it. MIT + Commons Clause — see the <a id="lic" href="#">LICENSE</a>.</p>
+</section>
+<footer>© MaroConnect · <a id="repo" href="#">Source &amp; releases on GitHub</a> · Not affiliated with Mobatek / MobaXterm.</footer>
+<script>
+// Works for https://<owner>.github.io/<repo>/ without hard-coding either name.
+const owner = location.hostname.split('.')[0], repo = location.pathname.split('/')[1] || '';
+if (location.hostname.endsWith('github.io') && repo) {
+  const base = `https://github.com/${owner}/${repo}`;
+  document.getElementById('repo').href = base; document.getElementById('lic').href = base + '/blob/main/LICENSE';
+  document.getElementById('dl').href = base + '/releases/latest';
+  fetch(`https://api.github.com/repos/${owner}/${repo}/releases/latest`).then(r => r.ok ? r.json() : null).then(rel => {
+    if (!rel) return;
+    const a = (rel.assets || []).find(x => /Setup.*\.exe$/i.test(x.name)); if (!a) return;
+    document.getElementById('dl').href = a.browser_download_url;
+    document.getElementById('dl').textContent = 'Download ' + rel.tag_name + ' for Windows';
+    document.getElementById('ver').textContent = `${(a.size / 1048576).toFixed(0)} MB · ${a.download_count} downloads · free for personal and commercial use`;
+  }).catch(() => {});
+}
+</script>
+</body>
+</html>

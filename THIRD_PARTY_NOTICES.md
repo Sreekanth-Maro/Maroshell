@@ -1,0 +1,21 @@
+# Third-party software
+
+Maroshell is licensed under MIT + Commons Clause (see `LICENSE`); the components below keep their own licenses. It is built on these open-source projects, each under its own license:
+
+| Project | License | Used for |
+|---|---|---|
+| [Electron](https://www.electronjs.org/) | MIT (bundles Chromium, see `LICENSES.chromium.html` in the installed app) | Application shell |
+| [xterm.js](https://xtermjs.org/) + fit / search / web-links addons | MIT | Terminal emulator |
+| [ssh2](https://github.com/mscdex/ssh2) | MIT | SSH, SFTP, port forwarding |
+| [node-pty](https://github.com/microsoft/node-pty) | MIT | Local / WSL / Mosh terminals |
+| [noVNC](https://novnc.com/) | **MPL-2.0** (used unmodified, under `node_modules/@novnc/novnc`) | VNC client |
+| [ws](https://github.com/websockets/ws) | MIT | Local WebSocket bridge for VNC |
+| [basic-ftp](https://github.com/patrickjuola/basic-ftp) | MIT | FTP / FTPS |
+| [AWS SDK for JavaScript v3](https://github.com/aws/aws-sdk-js-v3) | Apache-2.0 | Amazon S3 and S3-compatible storage |
+| [serialport](https://serialport.io/) | MIT | Serial consoles |
+| Microsoft RDP ActiveX control (`mstscax.dll`) | Part of Windows; used through COM, not redistributed | RDP sessions |
+| [electron-builder](https://www.electron.build/) | MIT | Packaging (build-time only) |
+
+MPL-2.0 is file-level: if you modify noVNC's own files you must publish those modifications under MPL-2.0. Maroshell's own code is unaffected.
+
+"MobaXterm" is a trademark of Mobatek. Maroshell is an independent project and is not affiliated with or endorsed by Mobatek.

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ws://127.0.0.1:*; script-src 'self'">
+<title>Maroshell</title>
+<link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="titlebar"><img src="logo.svg" class="tlogo"><span>Maroshell</span></div>
+<div id="toolbar">
+  <button id="btnNew" title="New session (Ctrl+N)"><span class="ic">＋</span>Session</button>
+  <button id="btnLocal" title="Local terminal (Ctrl+T)"><span class="ic">❯_</span>Local</button>
+  <span class="sep"></span>
+  <button id="btnSplitH" title="Split right (Ctrl+Shift+D)"><span class="ic">◫</span>Split ┃</button>
+  <button id="btnSplitV" title="Split down (Ctrl+Shift+E)"><span class="ic">⬓</span>Split ━</button>
+  <button id="btnMacros" title="Macros: record / play"><span class="ic">⏺</span>Macros</button>
+  <span class="sep"></span>
+  <button id="btnSftp" title="Toggle SFTP browser"><span class="ic">📁</span>SFTP</button>
+  <button id="btnSplitCopy" title="Copy (Ctrl+Shift+C)"><span class="ic">⧉</span>Copy</button>
+  <button id="btnPaste" title="Paste (Ctrl+Shift+V)"><span class="ic">📋</span>Paste</button>
+  <button id="btnFind" title="Find (Ctrl+Shift+F)"><span class="ic">⌕</span>Find</button>
+  <button id="btnMulti" title="MultiExec: type once, send to ALL tabs"><span class="ic">⚡</span>MultiExec</button>
+  <span class="sep"></span>
+  <button id="btnZoomOut"><span class="ic">A−</span>Font</button>
+  <button id="btnZoomIn"><span class="ic">A+</span>Font</button>
+  <span class="sep"></span>
+  <button id="btnRefresh" title="Re-check connectivity of all sessions"><span class="ic">⟳</span>Check</button>
+  <button id="btnImport" title="Import sessions"><span class="ic">⇩</span>Import</button>
+  <button id="btnExport" title="Export sessions"><span class="ic">⇧</span>Export</button>
+</div>
+<div id="main">
+  <div id="side">
+    <input id="quick" placeholder="Quick connect... (filter, or user@host:port)" spellcheck="false">
+    <div id="sessList"></div>
+    <div id="legend"><span class="d on"></span>online <span class="d off"></span>offline <span class="d"></span>unknown</div>
+  </div>
+  <div id="work">
+    <div id="tabs"></div>
+    <div id="panes">
+      <div id="welcome"><img src="logo.svg"><h1>Maroshell</h1>
+        <p>Double-click a saved session · <b>Ctrl+N</b> new session · <b>Ctrl+T</b> local terminal</p>
+        <p>Copy: select text (auto) or Ctrl+Shift+C &nbsp;·&nbsp; Paste: right-click or Ctrl+Shift+V</p></div>
+    </div>
+    <div id="findbar" class="hidden"><input id="findInput" placeholder="Find..."><button id="findPrev">↑</button><button id="findNext">↓</button><button id="findClose">✕</button></div>
+  </div>
+</div>
+<div id="status"><span id="stext">Ready</span><span id="scount"></span></div>
+
+<div id="modal" class="hidden"><div class="dlg">
+  <h3 id="dlgTitle">Session settings</h3>
+  <div class="types" id="typeBar">
+    <button data-t="ssh" class="on">SSH</button><button data-t="telnet">Telnet</button><button data-t="mosh">Mosh</button><button data-t="rdp">RDP</button><button data-t="vnc">VNC</button><button data-t="ftp">FTP</button><button data-t="s3">S3</button><button data-t="serial">Serial</button><button data-t="wsl">WSL</button><button data-t="local">Local</button>
+  </div>
+  <div class="row"><label style="flex:1">Name <input id="f_name"></label><label style="flex:1">Folder / group <input id="f_folder" list="folders" placeholder="User sessions"><datalist id="folders"></datalist></label></div>
+  <label id="g_wsl" class="hidden">WSL distribution (blank = default) <input id="f_distro" placeholder="Ubuntu"></label>
+  <div id="g_s3" class="hidden">
+    <div class="row"><label style="flex:1">Bucket (blank = list all buckets) <input id="f_bucket" spellcheck="false"></label><label style="flex:1">Region <input id="f_region" placeholder="us-east-1"></label></div>
+    <label>Custom endpoint (MinIO, Wasabi, R2… leave blank for AWS) <input id="f_endpoint" placeholder="https://minio.example.com:9000" spellcheck="false"></label>
+  </div>
+  <div class="row" id="row_host"><label style="flex:3"><span id="lbl_host">Host</span> <input id="f_host" spellcheck="false" list="comports"><datalist id="comports"></datalist></label><label style="flex:1"><span id="lbl_port">Port</span> <input id="f_port" type="number" value="22" list="bauds"><datalist id="bauds"><option value="9600"><option value="19200"><option value="38400"><option value="57600"><option value="115200"></datalist></label></div>
+  <label id="l_user"><span id="lbl_user">Username</span> <input id="f_user" spellcheck="false"></label>
+  <label id="g_auth">Authentication <select id="f_auth"><option value="password">Password</option><option value="key">Private key</option><option value="agent">SSH agent (OpenSSH/Pageant)</option></select></label>
+  <label id="l_pass"><span id="lbl_pass">Password (saved encrypted)</span> <input id="f_pass" type="password"></label>
+  <label id="l_ftps" class="hidden">Encryption <select id="f_ftps"><option value="">None (plain FTP)</option><option value="1">Explicit FTPS (TLS)</option></select></label>
+  <div id="l_key" class="hidden">
+    <label>Private key file <div class="row"><input id="f_key"><button id="f_browse" type="button">…</button></div></label>
+    <label>Passphrase (saved encrypted) <input id="f_phrase" type="password"></label>
+  </div>
+  <div id="g_ssh">
+    <label>Startup command (optional) <input id="f_cmd" placeholder="e.g. cd /var/log"></label>
+    <label>Port forwarding — one per line: <code>localPort:remoteHost:remotePort</code> <textarea id="f_tun" rows="2" placeholder="8080:127.0.0.1:80"></textarea></label>
+  </div>
+  <div class="btns"><button id="dlgOk" class="primary">Save &amp; Connect</button><button id="dlgSave">Save</button><button id="dlgTmp" title="Connect without saving">Connect only</button><button id="dlgCancel">Cancel</button></div>
+</div></div>
+
+<div id="macroModal" class="hidden"><div class="dlg" style="width:720px"><h3>Macros</h3>
+  <div class="row" style="align-items:stretch"><div id="macroList"></div>
+  <div style="flex:1;display:flex;flex-direction:column;gap:8px"><label>Name <input id="m_name"></label>
+  <label>Keystrokes — each line ends with Enter · <code>{{sleep:500}}</code> pauses (ms) · <code>\x03</code> = Ctrl+C <textarea id="m_text" rows="10" spellcheck="false" style="font-family:Consolas,monospace"></textarea></label></div></div>
+  <div class="btns"><button id="m_new">New</button><button id="m_rec">● Record</button><button id="m_play">▶ Play</button><button id="m_save" class="primary">Save</button><button id="m_del">Delete</button><button id="m_close">Close</button></div>
+</div></div>
+<div id="askm" class="hidden"><div class="dlg" style="width:340px"><label id="askl"></label><input id="aski"><div class="btns"><button id="askok" class="primary">OK</button><button id="askno">Cancel</button></div></div></div>
+<div id="ctx" class="hidden"></div>
+
+<script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
+<script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script src="../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
+<script src="../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

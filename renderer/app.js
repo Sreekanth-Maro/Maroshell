@@ -1,0 +1,545 @@
+const $ = id => document.getElementById(id);
+const tabs = new Map();
+let activeId = null, fontSize = 14, multiExec = false, editing = null, dlgType = 'ssh';
+let sessions = [], status = {}; // status[id] = ms | null (offline) | undefined (unknown)
+const collapsed = new Set(JSON.parse(localStorage.getItem('collapsed') || '[]'));
+const DEFPORT = { ssh: 22, telnet: 23, mosh: 22, rdp: 3389, vnc: 5900, ftp: 21, serial: 115200 };
+const NOHOST = ['local', 'wsl', 's3'];          // no host field
+const CHECKABLE = ['ssh', 'telnet', 'mosh', 'rdp', 'vnc', 'ftp']; // plain TCP reachability test makes sense
+const ALWAYS_ON = ['local', 'wsl'];
+const FILEONLY = ['ftp', 's3'];
+
+const setStatus = t => $('stext').textContent = t;
+const toBin = s => unescape(encodeURIComponent(s));
+const fromBin = s => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+const fmtSize = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' K' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' M' : (n / 1073741824).toFixed(1) + ' G';
+const join = (a, b) => (a.endsWith('/') ? a : a + '/') + b;
+
+function ask(label, def) {
+  return new Promise(res => {
+    const m = $('askm'), i = $('aski'); $('askl').textContent = label; i.value = def || ''; m.classList.remove('hidden'); i.focus(); i.select();
+    const done = v => { m.classList.add('hidden'); $('askok').onclick = $('askno').onclick = i.onkeydown = null; res(v); };
+    $('askok').onclick = () => done(i.value.trim() || null); $('askno').onclick = () => done(null);
+    i.onkeydown = e => { if (e.key === 'Enter') done(i.value.trim() || null); if (e.key === 'Escape') done(null); };
+  });
+}
+function menu(e, items) {
+  const m = $('ctx'); m.innerHTML = '';
+  for (const [label, fn] of items) { const d = document.createElement('div'); d.textContent = label; d.onclick = () => { m.classList.add('hidden'); fn(); }; m.appendChild(d); }
+  m.classList.remove('hidden');
+  m.style.left = Math.max(0, Math.min(e.clientX, innerWidth - m.offsetWidth - 4)) + 'px';
+  m.style.top = Math.max(0, Math.min(e.clientY, innerHeight - m.offsetHeight - 4)) + 'px';
+}
+document.addEventListener('click', () => $('ctx').classList.add('hidden'));
+
+// ---------- clipboard ----------
+function copySel() { const t = activeId && tabs.get(activeId); const s = t && t.term && t.term.getSelection(); if (s) { api.clip.write(s); setStatus('Copied ' + s.length + ' characters'); } }
+async function pasteClip() {
+  const t = activeId && tabs.get(activeId); if (!t) return;
+  const text = await api.clip.read(); if (!text) return;
+  if (t.rfb) { t.rfb.clipboardPasteFrom(text); setStatus('Pasted to remote'); return; }
+  if (t.cfg.type === 'rdp') { setStatus('RDP shares your Windows clipboard: copy here, then press Ctrl+V inside the remote desktop'); return; }
+  if (t.term) { t.term.paste(text); t.term.focus(); }
+}
+
+// ---------- session tree ----------
+async function loadSessions() { sessions = await api.sessions.list(); renderTree(); checkAll(); }
+function renderTree() {
+  const q = $('quick').value.trim().toLowerCase();
+  const list = sessions.filter(s => !q || `${s.name} ${s.host} ${s.username} ${s.folder || ''}`.toLowerCase().includes(q));
+  const groups = {};
+  for (const s of list) (groups[s.folder || 'User sessions'] ||= []).push(s);
+  const root = $('sessList'); root.innerHTML = '';
+  const names = Object.keys(groups).sort((a, b) => a === 'User sessions' ? -1 : b === 'User sessions' ? 1 : a.localeCompare(b));
+  for (const g of names) {
+    const items = groups[g].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    const closed = collapsed.has(g) && !q;
+    const h = document.createElement('div'); h.className = 'grp';
+    h.innerHTML = `<span>${closed ? '▸' : '▾'}</span><span>📂</span><span class="gn"></span><span class="cnt">${items.length}</span>`;
+    h.querySelector('.gn').textContent = g;
+    h.onclick = () => { closed ? collapsed.delete(g) : collapsed.add(g); localStorage.setItem('collapsed', JSON.stringify([...collapsed])); renderTree(); };
+    h.oncontextmenu = e => { e.preventDefault(); menu(e, [['Connect all in folder', () => items.forEach(connect)], ['Delete folder & sessions', async () => { if (confirm(`Delete "${g}" and its ${items.length} session(s)?`)) { await api.sessions.del(items.map(i => i.id)); loadSessions(); } }]]); };
+    root.appendChild(h);
+    if (closed) continue;
+    for (const s of items) {
+      const d = document.createElement('div'); d.className = 'sess';
+      const ms = status[s.id], st = ALWAYS_ON.includes(s.type) ? 'on' : !CHECKABLE.includes(s.type) ? '' : ms === undefined ? '' : ms === null ? 'off' : 'on';
+      d.innerHTML = `<span class="d ${st}"></span><span class="ty"></span><span class="nm"></span>`;
+      d.querySelector('.ty').textContent = (s.type || 'ssh').toUpperCase();
+      d.querySelector('.nm').textContent = s.name || s.host;
+      const sm = document.createElement('small'); sm.textContent = s.type === 'local' ? '' : s.type === 'wsl' ? (s.distro || 'default') : s.type === 's3' ? (s.bucket || '') : `${s.host}`; d.querySelector('.nm').appendChild(sm);
+      d.title = !CHECKABLE.includes(s.type) ? (s.type || '').toUpperCase() : `${s.username ? s.username + '@' : ''}${s.host}:${s.port}  ·  ${ms === undefined ? 'checking…' : ms === null ? 'unreachable' : 'online (' + ms + ' ms)'}`;
+      d.ondblclick = () => connect(s);
+      d.oncontextmenu = e => { e.preventDefault(); menu(e, [['Connect', () => connect(s)], ['Edit', () => openDlg(s)],
+        ['Duplicate', async () => { await api.sessions.save({ ...s, id: undefined, name: (s.name || s.host) + ' (copy)' }); loadSessions(); }],
+        ['Forget host key', () => { api.forgetHost(s.host, s.port); setStatus('Host key forgotten for ' + s.host); }],
+        ['Delete', async () => { if (confirm(`Delete session "${s.name || s.host}"?`)) { await api.sessions.del(s.id); loadSessions(); } }]]); };
+      root.appendChild(d);
+    }
+  }
+  if (!list.length) root.innerHTML = `<div style="padding:16px;color:var(--dim)">${sessions.length ? 'No match. Press Enter to connect to "' + q.replace(/</g, '') + '".' : 'No saved sessions yet.<br>Click <b>Session</b> to add one.'}</div>`;
+  $('folders').innerHTML = [...new Set(sessions.map(s => s.folder).filter(Boolean))].map(f => `<option value="${f.replace(/"/g, '&quot;')}">`).join('');
+}
+async function checkAll() {
+  const targets = sessions.filter(s => CHECKABLE.includes(s.type || 'ssh') && s.host).map(s => ({ id: s.id, host: s.host, port: s.port || DEFPORT[s.type || 'ssh'] }));
+  if (!targets.length) return;
+  status = { ...status, ...(await api.check(targets)) };
+  for (const t of targets) if (status[t.id] === undefined) status[t.id] = null;
+  const on = targets.filter(t => status[t.id] !== null).length;
+  $('scount').textContent = `${on}/${targets.length} sessions online`;
+  renderTree();
+}
+setInterval(checkAll, 30000);
+
+// ---------- quick connect / filter ----------
+$('quick').oninput = renderTree;
+$('quick').onkeydown = e => {
+  if (e.key !== 'Enter') return;
+  const q = $('quick').value.trim(); if (!q) return;
+  const ql = q.toLowerCase();
+  const hits = sessions.filter(s => `${s.name} ${s.host}`.toLowerCase().includes(ql));
+  if (hits.length === 1) { connect(hits[0]); $('quick').value = ''; renderTree(); return; }
+  const m = q.match(/^(?:([^@\s]+)@)?([^:\s@]+)(?::(\d+))?$/);
+  if (m) { openDlg({ username: m[1] || '', host: m[2], name: m[2], port: Number(m[3]) || 22, type: 'ssh', authType: 'password', _new: true }); $('quick').value = ''; renderTree(); }
+};
+
+// ---------- session dialog ----------
+function setType(t) {
+  dlgType = t;
+  const p = Number($('f_port').value); if (!p || Object.values(DEFPORT).includes(p)) $('f_port').value = DEFPORT[t] || 22;
+  if (t === 'serial') api.serialList().then(l => { $('comports').innerHTML = l.map(x => `<option value="${x.path}">${x.name.replace(/"/g, '')}</option>`).join(''); });
+  refreshDlg();
+}
+function refreshDlg() {
+  const t = dlgType, a = $('f_auth').value, show = (id, on) => $(id).classList.toggle('hidden', !on);
+  document.querySelectorAll('#typeBar button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  show('row_host', !['local', 'wsl', 's3'].includes(t));
+  show('g_wsl', t === 'wsl'); show('g_s3', t === 's3'); show('l_ftps', t === 'ftp');
+  show('g_ssh', t === 'ssh'); show('g_auth', t === 'ssh');
+  show('l_user', ['ssh', 'rdp', 'ftp', 'mosh', 's3'].includes(t));
+  show('l_pass', ['rdp', 'vnc', 'ftp', 's3'].includes(t) || (t === 'ssh' && a === 'password'));
+  show('l_key', t === 'ssh' && a === 'key');
+  $('lbl_host').textContent = t === 'serial' ? 'COM port (e.g. COM3)' : 'Host';
+  $('lbl_port').textContent = t === 'serial' ? 'Baud' : 'Port';
+  $('lbl_user').textContent = t === 's3' ? 'Access key ID (blank = AWS default credentials)' : 'Username';
+  $('lbl_pass').textContent = t === 's3' ? 'Secret access key (saved encrypted)' : 'Password (saved encrypted)';
+}
+const authUi = refreshDlg;
+function openDlg(s) {
+  editing = s && !s._new ? s : null;
+  $('dlgTitle').textContent = editing ? 'Edit session' : 'New session';
+  $('f_name').value = s?.name || ''; $('f_folder').value = s?.folder || ''; $('f_host').value = s?.host || '';
+  $('f_user').value = s?.username || ''; $('f_auth').value = s?.authType || 'password';
+  $('f_pass').value = s?.password || ''; $('f_key').value = s?.keyPath || ''; $('f_phrase').value = s?.passphrase || ''; $('f_cmd').value = s?.startup || '';
+  $('f_tun').value = (s?.tunnels || []).map(t => `${t.lport}:${t.rhost}:${t.rport}`).join('\n');
+  $('f_distro').value = s?.distro || ''; $('f_bucket').value = s?.bucket || ''; $('f_region').value = s?.region || ''; $('f_endpoint').value = s?.endpoint || ''; $('f_ftps').value = s?.ftps ? '1' : '';
+  dlgType = s?.type || 'ssh'; $('f_port').value = s?.port || DEFPORT[dlgType] || 22; refreshDlg(); if (dlgType === 'serial') setType('serial');
+  $('modal').classList.remove('hidden'); $('f_host').focus();
+}
+function readDlg() {
+  const tunnels = $('f_tun').value.split('\n').map(l => l.trim().split(':')).filter(a => a.length === 3 && a[0] && a[1] && a[2]).map(([lport, rhost, rport]) => ({ lport, rhost, rport }));
+  const host = $('f_host').value.trim();
+  return { id: editing?.id, type: dlgType, folder: $('f_folder').value.trim(), name: $('f_name').value.trim() || (dlgType === 'local' ? 'Local shell' : dlgType === 's3' ? 'S3 ' + ($('f_bucket').value.trim() || 'buckets') : dlgType === 'wsl' ? 'WSL ' + ($('f_distro').value.trim() || 'default') : host), distro: $('f_distro').value.trim(), bucket: $('f_bucket').value.trim(), region: $('f_region').value.trim(), endpoint: $('f_endpoint').value.trim(), ftps: !!$('f_ftps').value,
+    host, port: Number($('f_port').value) || DEFPORT[dlgType] || 22, username: $('f_user').value.trim(), authType: $('f_auth').value,
+    password: $('f_pass').value, keyPath: $('f_key').value, passphrase: $('f_phrase').value, startup: $('f_cmd').value, tunnels };
+}
+const valid = s => NOHOST.includes(s.type) || s.host;
+$('typeBar').onclick = e => { if (e.target.dataset.t) setType(e.target.dataset.t); };
+$('f_auth').onchange = refreshDlg;
+$('f_browse').onclick = async () => { const p = await api.pickKey(); if (p) $('f_key').value = p; };
+$('dlgCancel').onclick = () => $('modal').classList.add('hidden');
+async function saveDlg() { const s = readDlg(); if (!valid(s)) return null; s.id = await api.sessions.save(s); $('modal').classList.add('hidden'); await loadSessions(); return s; }
+$('dlgSave').onclick = saveDlg;
+$('dlgOk').onclick = async () => { const s = await saveDlg(); if (s) connect(s); };
+$('dlgTmp').onclick = () => { const s = readDlg(); if (!valid(s)) return; $('modal').classList.add('hidden'); connect(s); };
+$('btnNew').onclick = () => openDlg(null);
+$('btnLocal').onclick = () => connect({ type: 'local', name: 'Local shell' });
+$('btnRefresh').onclick = () => { status = {}; renderTree(); checkAll(); setStatus('Checking connectivity…'); };
+$('btnExport').onclick = async () => { const r = await api.sessions.export(); if (r && r.count != null) setStatus(`Exported ${r.count} sessions`); };
+$('btnImport').onclick = async () => { const r = await api.sessions.import(); if (r?.error) setStatus(r.error); else if (r?.count != null) { setStatus(`Imported ${r.count} sessions`); loadSessions(); } };
+
+// ---------- workspaces (tabs) holding split leaves ----------
+const wsps = new Map(); let activeWs = null, wsSeq = 0;
+const NOTERM = ['rdp'];
+
+function newWorkspace(cfg) {
+  const id = 'w' + (++wsSeq);
+  const pane = document.createElement('div'); pane.className = 'pane';
+  const tab = document.createElement('div'); tab.className = 'tab';
+  tab.innerHTML = '<span class="dot"></span><span class="t"></span><span class="x">✕</span>';
+  tab.querySelector('.t').textContent = cfg.name || cfg.host || cfg.type;
+  const ws = { id, pane, tab, leaves: new Set() };
+  tab.onclick = () => activateWs(ws);
+  tab.querySelector('.x').onclick = ev => { ev.stopPropagation(); closeWs(ws); };
+  tab.onauxclick = e => { if (e.button === 1) closeWs(ws); };
+  tab.oncontextmenu = e => { e.preventDefault(); const items = [];
+    if (ws.leaves.size === 1) { const l = [...ws.leaves][0]; items.push(['Reconnect', () => reconnect(l)]); }
+    items.push(['Close tab', () => closeWs(ws)]); menu(e, items); };
+  $('panes').appendChild(pane); $('tabs').appendChild(tab); $('welcome').classList.add('hidden');
+  wsps.set(id, ws); return ws;
+}
+function activateWs(ws) {
+  activeWs = ws; setTimeout(() => syncRdp(true), 0);
+  for (const w of wsps.values()) { const on = w === ws; w.pane.classList.toggle('active', on); w.tab.classList.toggle('active', on); }
+  const leaf = tabs.get(ws.focus) || [...ws.leaves][0];
+  if (leaf) setFocus(leaf);
+  setTimeout(() => ws.leaves.forEach(l => { try { l.fit?.fit(); } catch {} }), 30);
+}
+function setFocus(t) {
+  activeId = t.id; activeWs = t.ws; t.ws.focus = t.id;
+  t.ws.leaves.forEach(l => l.el.classList.toggle('focus', l === t));
+  if (t.term) t.term.focus(); else if (t.rfb) t.rfb.focus(); else if (t.cfg.type === 'rdp' && t.rdpStarted) api.rdp.cmd(t.id, { cmd: 'focus' });
+}
+const activate = id => { const t = tabs.get(id); if (t) { activateWs(t.ws); setFocus(t); } };
+function refreshTab(ws) {
+  const ls = [...ws.leaves];
+  ws.tab.classList.toggle('live', ls.some(l => l.live));
+  ws.tab.classList.toggle('dead', ls.length > 0 && !ls.some(l => l.live) && ls.every(l => l.failed));
+  ws.pane.classList.toggle('multi', ls.length > 1);
+  ws.tab.querySelector('.t').textContent = (ls[0]?.cfg.name || ls[0]?.cfg.host || 'tab') + (ls.length > 1 ? ` (+${ls.length - 1})` : '');
+  setTimeout(() => ls.forEach(l => { try { l.fit?.fit(); } catch {} }), 30);
+}
+function leafState(t, state) {
+  t.live = state === 'live'; t.failed = state === 'dead';
+  const d = t.el.querySelector('.lhead .dot'); d.className = 'dot ' + (state || '');
+  refreshTab(t.ws);
+}
+
+function makeDivider() {
+  const d = document.createElement('div'); d.className = 'divider';
+  d.onmousedown = e => {
+    e.preventDefault();
+    const a = d.previousElementSibling, b = d.nextElementSibling, horiz = d.parentElement.dataset.dir === 'h';
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(), total = horiz ? ra.width + rb.width : ra.height + rb.height, start = horiz ? ra.left : ra.top;
+    const shield = document.createElement('div'); shield.style.cssText = 'position:fixed;inset:0;z-index:50;cursor:' + (horiz ? 'col-resize' : 'row-resize'); document.body.appendChild(shield);
+    const mv = ev => { const pos = (horiz ? ev.clientX : ev.clientY) - start; const A = Math.max(80, Math.min(total - 80, pos)); a.style.flex = `${A} 1 0`; b.style.flex = `${total - A} 1 0`; };
+    const up = () => { shield.remove(); document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); };
+    document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
+  };
+  return d;
+}
+function placeSplit(existing, fresh, dir) {
+  const parent = existing.parentElement;
+  if (parent.classList.contains('split') && parent.dataset.dir === dir) { existing.after(makeDivider(), fresh); return; }
+  const box = document.createElement('div'); box.className = 'split'; box.dataset.dir = dir; box.style.flex = existing.style.flex || '1 1 0';
+  parent.replaceChild(box, existing); existing.style.flex = '1 1 0'; box.append(existing, makeDivider(), fresh);
+}
+function detachLeafEl(el) {
+  const parent = el.parentElement, prev = el.previousElementSibling, next = el.nextElementSibling;
+  if (prev && prev.classList.contains('divider')) prev.remove(); else if (next && next.classList.contains('divider')) next.remove();
+  el.remove();
+  if (parent && parent.classList.contains('split') && parent.children.length === 1) {
+    const only = parent.firstElementChild; only.style.flex = parent.style.flex || '1 1 0'; parent.replaceWith(only);
+  }
+}
+
+async function connect(cfg, splitDir) {
+  const type = cfg.type || 'ssh';
+  const id = 't' + Date.now() + Math.random().toString(36).slice(2, 5);
+  const parent = splitDir && activeId && tabs.get(activeId);
+  const ws = parent ? parent.ws : newWorkspace(cfg);
+
+  const el = document.createElement('div'); el.className = 'leaf';
+  const panel = cls => `<div class="sftp ${cls}"><div class="bar"><button data-a="up" title="Parent">⬆</button><button data-a="ref" title="Refresh">⟳</button><button data-a="up2" title="Upload">⇧ Up</button><button data-a="down" title="Download selected">⇩ Down</button><button data-a="mk" title="New folder">＋📁</button><button data-a="del" title="Delete">🗑</button></div><input class="path"><div class="files"></div></div>`;
+  const body = type === 'vnc' ? '<div class="vnc"></div>'
+    : type === 'rdp' ? '<div class="rdp"><div class="rdpmsg"></div></div>'
+    : FILEONLY.includes(type) ? panel('full')
+    : panel(type === 'ssh' && !parent ? '' : 'collapsed') + '<div class="term"></div>';
+  el.innerHTML = `<div class="lhead"><span class="dot"></span><span class="lt"></span><span class="lx" title="Close pane">✕</span></div><div class="lbody">${body}</div>`;
+  el.querySelector('.lt').textContent = `${(type).toUpperCase()} · ${cfg.name || cfg.host}`;
+  if (parent) placeSplit(parent.el, el, splitDir); else ws.pane.appendChild(el);
+
+  const t = { id, cfg, ws, el, live: false, cwd: '.', sel: [], sftpEl: el.querySelector('.sftp') };
+  tabs.set(id, t); ws.leaves.add(t);
+  el.addEventListener('mousedown', () => { if (activeId !== id) setFocus(t); }, true);
+  el.querySelector('.lx').onclick = () => closeLeaf(t);
+  el.querySelector('.lhead').oncontextmenu = e => { e.preventDefault(); menu(e, [['Reconnect', () => reconnect(t)], ['Close pane', () => closeLeaf(t)]]); };
+  activateWs(ws); setFocus(t); refreshTab(ws);
+
+  if (type === 'vnc') return connectVnc(t);
+  if (type === 'rdp') return connectRdp(t);
+  if (FILEONLY.includes(type)) return connectFiles(t);
+
+  const term = new Terminal({ fontFamily: 'Consolas, "Cascadia Mono", monospace', fontSize, cursorBlink: true, scrollback: 10000, allowProposedApi: true, rightClickSelectsWord: false,
+    theme: { background: '#000000', foreground: '#d6deeb', cursor: '#00e5ff', selectionBackground: '#1f3a6e',
+      black: '#000000', red: '#ff4d6d', green: '#2dff8a', yellow: '#ffd166', blue: '#4d9dff', magenta: '#b07cff', cyan: '#00e5ff', white: '#d6deeb',
+      brightBlack: '#4a5268', brightRed: '#ff7a93', brightGreen: '#6dffad', brightYellow: '#ffe08a', brightBlue: '#7ab6ff', brightMagenta: '#c9a3ff', brightCyan: '#6ff3ff', brightWhite: '#ffffff' } });
+  const fit = new FitAddon.FitAddon(), search = new SearchAddon.SearchAddon();
+  term.loadAddon(fit); term.loadAddon(search); term.loadAddon(new WebLinksAddon.WebLinksAddon());
+  Object.assign(t, { term, fit, search });
+  const termEl = el.querySelector('.term');
+  term.open(termEl); setFocus(t);
+
+  term.onData(d => {
+    if (rec && d !== '\x1b[I' && d !== '\x1b[O') rec.text += recEscape(d);
+    if (multiExec) { for (const o of tabs.values()) if (o.live && o.term) api.ssh.write(o.id, toBin(d)); } else if (t.live) api.ssh.write(id, toBin(d));
+  });
+  term.onBinary(d => t.live && api.ssh.write(id, d));
+  term.onResize(({ cols, rows }) => t.live && api.ssh.resize(id, cols, rows));
+  term.onSelectionChange(() => { const s = term.getSelection(); if (s) api.clip.write(s); });
+  termEl.addEventListener('contextmenu', e => { e.preventDefault(); if (term.hasSelection()) { copySel(); term.clearSelection(); } else pasteClip(); });
+  term.attachCustomKeyEventHandler(e => {
+    if (e.type !== 'keydown') return true;
+    if (e.ctrlKey && e.shiftKey && e.code === 'KeyC') { copySel(); return false; }
+    if ((e.ctrlKey && e.shiftKey && e.code === 'KeyV') || (e.shiftKey && e.code === 'Insert')) { e.preventDefault(); pasteClip(); return false; }
+    if (e.ctrlKey && !e.shiftKey && e.code === 'KeyC' && term.hasSelection()) { copySel(); term.clearSelection(); return false; }
+    if (e.ctrlKey && !e.shiftKey && e.code === 'KeyV') { e.preventDefault(); pasteClip(); return false; }
+    if (e.ctrlKey && ['KeyN', 'KeyT', 'KeyW', 'Tab'].includes(e.code)) return false;
+    if (e.ctrlKey && e.shiftKey && ['KeyD', 'KeyE', 'KeyF'].includes(e.code)) return false;
+    return true;
+  });
+  new ResizeObserver(() => { if (termEl.offsetParent) { try { fit.fit(); } catch {} } }).observe(termEl);
+
+  if (type === 'ssh') setupSftp(t);
+  const label = type === 'local' ? 'local shell' : type === 'wsl' ? 'WSL ' + (cfg.distro || '(default)') : `${cfg.username ? cfg.username + '@' : ''}${cfg.host}:${cfg.port} (${type})`;
+  term.writeln(`\x1b[36mConnecting to ${label} ...\x1b[0m`);
+  try { fit.fit(); } catch {}
+  const r = await api.ssh.connect(id, { ...cfg, cols: term.cols, rows: term.rows });
+  if (!tabs.has(id)) { if (r.ok) api.ssh.close(id); return; }
+  if (!r.ok) { term.writeln(`\x1b[31mConnection failed: ${r.error}\x1b[0m`); leafState(t, 'dead'); setStatus('Failed: ' + r.error); return; }
+  leafState(t, 'live'); setStatus(`Connected: ${cfg.name || cfg.host || type}`);
+  if (cfg.startup && type === 'ssh') api.ssh.write(id, toBin(cfg.startup + '\n'));
+  term.focus();
+}
+
+// ---------- RDP (Microsoft RDP engine hosted by rdphost.exe, docked over this pane) ----------
+let overlayOn = false, lastRdpSig = {};
+function rdpRect(t) { const r = t.rdpBox.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; } // CSS px; main converts to screen pixels
+function syncRdp(force) {
+  for (const t of tabs.values()) {
+    if (t.cfg.type !== 'rdp' || !t.rdpBox || !t.rdpStarted) continue;
+    const vis = t.ws === activeWs && !overlayOn && !t.rdpHidden, r = rdpRect(t), sig = `${r.x.toFixed(1)},${r.y.toFixed(1)},${r.w.toFixed(1)},${r.h.toFixed(1)},${vis}`;
+    if (!force && lastRdpSig[t.id] === sig) continue;
+    lastRdpSig[t.id] = sig; api.rdp.cmd(t.id, { cmd: 'bounds', ...r, visible: vis });
+  }
+}
+setInterval(() => syncRdp(false), 250);
+window.addEventListener('resize', () => syncRdp(false));
+// native RDP windows always paint above HTML, so hide them while any menu / dialog is open
+const overlayEls = ['modal', 'askm', 'macroModal', 'ctx', 'findbar'].map(i => $(i));
+new MutationObserver(() => { const on = overlayEls.some(e => !e.classList.contains('hidden')); if (on !== overlayOn) { overlayOn = on; syncRdp(true); } })
+  .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
+
+async function connectRdp(t) {
+  const box = t.el.querySelector('.rdp'), msg = t.el.querySelector('.rdpmsg'); t.rdpBox = box;
+  const say = (m, c) => { msg.textContent = m; msg.style.color = c || '#00e5ff'; };
+  say(`Connecting to ${t.cfg.host}:${t.cfg.port || 3389} …`);
+  const r = await api.rdp.start(t.id, t.cfg, rdpRect(t));
+  if (!tabs.has(t.id)) return;
+  if (!r.ok) { say('RDP failed: ' + r.error, '#ff4d6d'); leafState(t, 'dead'); return; }
+  t.rdpStarted = true; syncRdp(true);
+}
+api.rdp.onEvent((id, ev) => {
+  const t = tabs.get(id); if (!t) return;
+  const msg = t.el.querySelector('.rdpmsg');
+  if (ev.ev === 'focus') { if (activeId !== id) setFocus(t); return; }
+  if (ev.ev === 'state') {
+    if (ev.state === 'connected') { t.rdpHidden = false; leafState(t, 'live'); msg.textContent = ''; setStatus(`RDP connected: ${t.cfg.name || t.cfg.host}`); syncRdp(true); }
+    else if (ev.state === 'connecting') { t.rdpHidden = false; syncRdp(true); }
+    else { // disconnected / failed: reveal our message instead of a blank native window
+      t.rdpHidden = true; leafState(t, 'dead'); syncRdp(true);
+      msg.style.color = ev.state === 'failed' ? '#ff4d6d' : '#ffd166';
+      msg.textContent = (ev.state === 'failed' ? 'RDP failed: ' : 'RDP disconnected. ') + (ev.text || (ev.reason ? 'reason code ' + ev.reason : '')) + '  —  right-click the pane header to reconnect.';
+      setStatus('RDP ended: ' + (t.cfg.name || t.cfg.host));
+    }
+  }
+});
+
+async function connectFiles(t) {
+  setupSftp(t);
+  const box = t.sftpEl.querySelector('.files');
+  const msg = (m, c) => { box.innerHTML = ''; const d = document.createElement('div'); d.style.cssText = 'padding:14px;color:' + c; d.textContent = m; box.appendChild(d); };
+  msg(`Connecting to ${t.cfg.type.toUpperCase()} ${t.cfg.host || t.cfg.bucket || ''} …`, '#00e5ff');
+  const r = await api.ssh.connect(t.id, t.cfg);
+  if (!tabs.has(t.id)) { if (r.ok) api.ssh.close(t.id); return; }
+  if (!r.ok) { msg('Connection failed: ' + r.error, '#ff4d6d'); leafState(t, 'dead'); setStatus('Failed: ' + r.error); return; }
+  leafState(t, 'live'); setStatus(`Connected: ${t.cfg.name || t.cfg.host}`); sftpGo(t, t.cfg.type === 's3' ? '/' : '.');
+}
+
+async function connectVnc(t) {
+  const cfg = t.cfg, box = t.el.querySelector('.vnc');
+  const msg = (m, c = '#ff4d6d') => { box.innerHTML = `<div style="padding:20px;color:${c}">${m.replace(/</g, '&lt;')}</div>`; };
+  msg(`Connecting to VNC ${cfg.host}:${cfg.port} …`, '#00e5ff');
+  const o = await api.vncOpen(cfg.host, cfg.port);
+  if (!tabs.has(t.id)) return;
+  if (!o.ok) { msg('VNC failed: ' + o.error); leafState(t, 'dead'); return; }
+  try {
+    const { default: RFB } = await import('../node_modules/@novnc/novnc/core/rfb.js');
+    box.innerHTML = '';
+    const rfb = new RFB(box, `ws://127.0.0.1:${o.port}/${o.token}`, { credentials: { password: cfg.password || '' } });
+    rfb.scaleViewport = true; rfb.resizeSession = false; rfb.background = '#000';
+    t.rfb = rfb;
+    rfb.addEventListener('connect', () => { leafState(t, 'live'); setStatus(`VNC connected: ${cfg.name || cfg.host}`); rfb.focus(); });
+    rfb.addEventListener('disconnect', e => { if (!tabs.has(t.id)) return; leafState(t, 'dead'); if (!t.rfb) return; msg(e.detail.clean ? 'VNC session closed. Right-click the pane header to reconnect.' : 'VNC connection lost / refused (wrong password or server unreachable).', e.detail.clean ? '#ffd166' : '#ff4d6d'); });
+    rfb.addEventListener('credentialsrequired', async () => { const p = await ask('VNC password:'); p ? rfb.sendCredentials({ password: p }) : rfb.disconnect(); });
+    rfb.addEventListener('clipboard', e => { api.clip.write(e.detail.text); setStatus('Remote clipboard copied'); });
+    t.el.querySelector('.lhead').addEventListener('contextmenu', e => { e.preventDefault(); menu(e, [['Send Ctrl+Alt+Del', () => rfb.sendCtrlAltDel()], ['Reconnect', () => reconnect(t)], ['Close pane', () => closeLeaf(t)]]); }, true);
+  } catch (e) { msg('VNC client error: ' + e.message); leafState(t, 'dead'); }
+}
+
+function reconnect(t) {
+  const cfg = t.cfg, multi = t.ws.leaves.size > 1;
+  if (multi) { setFocus(t); closeLeaf(t, true); connect(cfg, 'h'); } else { closeLeaf(t); connect(cfg); }
+}
+function closeLeaf(t, keepWs) {
+  if (!tabs.has(t.id)) return;
+  api.ssh.close(t.id); if (t.cfg.type === 'rdp') { api.rdp.close(t.id); delete lastRdpSig[t.id]; } try { t.term?.dispose(); } catch {} const r = t.rfb; t.rfb = null; try { r?.disconnect(); } catch {}
+  tabs.delete(t.id); t.ws.leaves.delete(t); detachLeafEl(t.el);
+  const ws = t.ws;
+  if (ws.leaves.size === 0) { if (!keepWs) removeWs(ws); return; }
+  if (ws.focus === t.id) ws.focus = null;
+  refreshTab(ws); if (activeWs === ws) { const n = tabs.get(ws.focus) || [...ws.leaves][0]; setFocus(n); }
+}
+function removeWs(ws) {
+  ws.tab.remove(); ws.pane.remove(); wsps.delete(ws.id);
+  if (activeWs === ws) { activeWs = null; activeId = null; const n = [...wsps.values()].pop(); if (n) activateWs(n); else $('welcome').classList.remove('hidden'); }
+}
+function closeWs(ws) { [...ws.leaves].forEach(l => closeLeaf(l, true)); removeWs(ws); }
+const closeTab = id => { const t = tabs.get(id); if (t) closeLeaf(t); };
+
+api.ssh.onData((id, d) => { const t = tabs.get(id); if (t && t.term) t.term.write(fromBin(d)); });
+api.ssh.onClosed(id => { const t = tabs.get(id); if (t && !t.term) { leafState(t, 'dead'); setStatus('Connection closed: ' + (t.cfg.name || t.cfg.host)); } else if (t) { leafState(t, 'dead'); t.term.writeln('\r\n\x1b[33m[Session closed — right-click the tab/pane header to reconnect]\x1b[0m'); } });
+api.ssh.onSftpReady(id => { const t = tabs.get(id); if (t) sftpGo(t, '.'); });
+
+// ---------- split ----------
+function splitMenu(dir, e) {
+  const cur = activeId && tabs.get(activeId);
+  const items = [];
+  if (cur) items.push([`Duplicate: ${cur.cfg.name || cur.cfg.host || cur.cfg.type}`, () => connect(cur.cfg, dir)]);
+  items.push(['Local shell', () => connect({ type: 'local', name: 'Local shell' }, dir)], ['WSL (default distro)', () => connect({ type: 'wsl', name: 'WSL' }, dir)]);
+  for (const s of sessions.slice(0, 25)) items.push([`${(s.type || 'ssh').toUpperCase()} · ${s.name || s.host}`, () => connect(s, dir)]);
+  if (!cur) { setStatus('Open a session first, then split it'); return; }
+  menu(e, items);
+}
+function quickSplit(dir) { const cur = activeId && tabs.get(activeId); if (cur) connect(cur.cfg, dir); else setStatus('Open a session first'); }
+const btnPos = b => { const r = b.getBoundingClientRect(); return { clientX: r.left, clientY: r.bottom }; };
+$('btnSplitH').onclick = () => splitMenu('h', btnPos($('btnSplitH')));
+$('btnSplitV').onclick = () => splitMenu('v', btnPos($('btnSplitV')));
+
+// ---------- macros ----------
+let rec = null, macroSel = -1;
+const loadMacros = () => JSON.parse(localStorage.getItem('macros') || '[]');
+const saveMacros = m => localStorage.setItem('macros', JSON.stringify(m));
+const recEscape = d => d.replace(/\\/g, '\\x5c').replace(/\r/g, '\n').replace(/[\x00-\x09\x0b-\x1f\x7f]/g, c => '\\x' + c.charCodeAt(0).toString(16).padStart(2, '0'));
+const compileMacro = s => s.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))).replace(/\r?\n/g, '\r');
+async function playMacro(m) {
+  const targets = multiExec ? [...tabs.values()].filter(l => l.live && l.term) : [tabs.get(activeId)].filter(l => l && l.live && l.term);
+  if (!targets.length) return setStatus('No live terminal to play the macro in');
+  setStatus('Playing macro: ' + m.name);
+  for (const part of m.text.split(/(\{\{sleep:\d+\}\})/)) {
+    const sl = part.match(/^\{\{sleep:(\d+)\}\}$/);
+    if (sl) await new Promise(r => setTimeout(r, Math.min(60000, +sl[1])));
+    else if (part) for (const l of targets) api.ssh.write(l.id, toBin(compileMacro(part)));
+  }
+  setStatus('Macro finished: ' + m.name);
+}
+async function stopRecording() {
+  const r = rec; rec = null; document.body.classList.remove('rec'); $('btnMacros').lastChild.textContent = 'Macros'; $('m_rec').textContent = '● Record';
+  if (!r || !r.text) return setStatus('Nothing recorded');
+  const name = await ask('Name for the new macro:', 'Macro ' + (loadMacros().length + 1)); if (!name) return;
+  const ms = loadMacros(); ms.push({ name, text: r.text }); saveMacros(ms); setStatus(`Macro "${name}" saved (${r.text.length} chars)`);
+}
+function startRecording() {
+  if (!activeId) return setStatus('Open a terminal first, then record');
+  rec = { text: '' }; document.body.classList.add('rec'); $('btnMacros').lastChild.textContent = '■ Stop'; $('m_rec').textContent = '■ Stop';
+  setStatus('Recording keystrokes… type in the terminal, then click Stop'); tabs.get(activeId)?.term?.focus();
+}
+$('btnMacros').onclick = e => {
+  if (rec) return stopRecording();
+  const ms = loadMacros();
+  menu(e.clientX ? e : btnPos($('btnMacros')), [...ms.map(m => ['▶ ' + m.name, () => playMacro(m)]), ['● Record new macro', startRecording], ['Manage macros…', openMacros]]);
+};
+function renderMacroList() {
+  const ms = loadMacros(), L = $('macroList'); L.innerHTML = '';
+  ms.forEach((m, i) => { const d = document.createElement('div'); d.textContent = m.name; d.className = i === macroSel ? 'on' : ''; d.onclick = () => { macroSel = i; $('m_name').value = m.name; $('m_text').value = m.text; renderMacroList(); }; L.appendChild(d); });
+}
+function openMacros() { macroSel = -1; $('m_name').value = ''; $('m_text').value = ''; renderMacroList(); $('macroModal').classList.remove('hidden'); }
+$('m_new').onclick = () => { macroSel = -1; $('m_name').value = ''; $('m_text').value = ''; renderMacroList(); $('m_name').focus(); };
+$('m_save').onclick = () => { const name = $('m_name').value.trim(); if (!name) return; const ms = loadMacros(); const m = { name, text: $('m_text').value }; macroSel >= 0 ? ms[macroSel] = m : (ms.push(m), macroSel = ms.length - 1); saveMacros(ms); renderMacroList(); };
+$('m_del').onclick = () => { if (macroSel < 0) return; const ms = loadMacros(); ms.splice(macroSel, 1); saveMacros(ms); $('m_new').click(); };
+$('m_play').onclick = () => { $('macroModal').classList.add('hidden'); playMacro({ name: $('m_name').value || 'macro', text: $('m_text').value }); };
+$('m_rec').onclick = () => { if (rec) { stopRecording().then(() => { if (!$('macroModal').classList.contains('hidden')) renderMacroList(); }); } else { $('macroModal').classList.add('hidden'); startRecording(); } };
+$('m_close').onclick = () => $('macroModal').classList.add('hidden');
+
+// ---------- SFTP browser ----------
+function setupSftp(t) {
+  const el = t.sftpEl, files = el.querySelector('.files'), path = el.querySelector('.path');
+  path.onkeydown = e => { if (e.key === 'Enter') sftpGo(t, path.value); };
+  el.querySelector('.bar').onclick = async e => {
+    const a = e.target.dataset.a; if (!a) return;
+    if (a === 'up') sftpGo(t, t.cwd.replace(/\/[^/]*\/?$/, '') || '/');
+    if (a === 'ref') sftpGo(t, t.cwd);
+    if (a === 'up2') report(await api.sftp.upload(t.id, t.cwd), 'Uploaded', t);
+    if (a === 'down') { if (!t.sel.length) return setStatus('Select files first'); report(await api.sftp.download(t.id, t.sel), 'Downloaded'); }
+    if (a === 'mk') { const n = await ask('New folder name:'); if (n) report(await api.sftp.mkdir(t.id, join(t.cwd, n)), 'Created', t); }
+    if (a === 'del') {
+      if (!t.sel.length || !confirm(`Delete ${t.sel.length} item(s)?`)) return;
+      for (const s of t.sel) { const r = await api.sftp.del(t.id, s.path, s.dir); if (!r.ok) return setStatus(r.error); }
+      sftpGo(t, t.cwd);
+    }
+  };
+  files.addEventListener('dragover', e => { e.preventDefault(); files.classList.add('drop'); });
+  files.addEventListener('dragleave', () => files.classList.remove('drop'));
+  files.addEventListener('drop', async e => {
+    e.preventDefault(); files.classList.remove('drop');
+    const paths = [...e.dataTransfer.files].map(f => api.filePath(f)).filter(Boolean);
+    if (paths.length) report(await api.sftp.upload(t.id, t.cwd, paths), 'Uploaded', t);
+  });
+}
+function report(r, verb, t) {
+  if (!r.ok) return setStatus('SFTP error: ' + r.error);
+  if (r.data && r.data.canceled) return;
+  setStatus(`${verb} ${r.data?.count ?? ''} item(s)`.trim()); if (t) sftpGo(t, t.cwd);
+}
+async function sftpGo(t, dir) {
+  const r = await api.sftp.list(t.id, dir);
+  if (!r.ok) return setStatus('SFTP: ' + r.error);
+  t.cwd = r.data.path; t.sel = [];
+  t.sftpEl.querySelector('.path').value = t.cwd;
+  const files = t.sftpEl.querySelector('.files'); files.innerHTML = '';
+  for (const it of r.data.items) {
+    if (it.name === '.') continue;
+    const row = document.createElement('div'); row.className = 'f';
+    row.innerHTML = '<span>' + (it.dir ? '📁' : '📄') + '</span><span class="n"></span><span class="s"></span>';
+    row.querySelector('.n').textContent = it.name; row.querySelector('.s').textContent = it.dir ? '' : fmtSize(it.size);
+    const rec = { name: it.name, dir: it.dir, path: join(t.cwd, it.name) }; row._rec = rec;
+    row.onclick = e => {
+      if (!e.ctrlKey) files.querySelectorAll('.sel').forEach(x => x.classList.remove('sel'));
+      row.classList.toggle('sel'); t.sel = [...files.children].filter(c => c.classList.contains('sel')).map(c => c._rec);
+    };
+    row.ondblclick = async () => { if (it.dir) return sftpGo(t, rec.path); report(await api.sftp.download(t.id, [rec]), 'Downloaded'); };
+    row.oncontextmenu = e => { e.preventDefault(); if (!row.classList.contains('sel')) row.click();
+      menu(e, [['Download', async () => report(await api.sftp.download(t.id, t.sel), 'Downloaded')],
+        ['Rename', async () => { const n = await ask('New name:', rec.name); if (n) report(await api.sftp.rename(t.id, rec.path, join(t.cwd, n)), 'Renamed', t); }],
+        ['Delete', async () => { if (confirm('Delete ' + rec.name + '?')) report(await api.sftp.del(t.id, rec.path, rec.dir), 'Deleted', t); }],
+        ['Copy path', () => api.clip.write(rec.path)]]); };
+    files.appendChild(row);
+  }
+}
+
+// ---------- toolbar / shortcuts ----------
+$('btnSftp').onclick = () => { const t = tabs.get(activeId); if (t && t.cfg.type === 'ssh' && t.sftpEl) { t.sftpEl.classList.toggle('collapsed'); setTimeout(() => t.fit.fit(), 30); } };
+$('btnSplitCopy').onclick = copySel; $('btnPaste').onclick = pasteClip;
+$('btnMulti').onclick = () => { multiExec = !multiExec; $('btnMulti').classList.toggle('on', multiExec); setStatus(multiExec ? 'MultiExec ON: input goes to all open tabs' : 'MultiExec off'); };
+const zoom = d => { fontSize = Math.max(8, Math.min(36, fontSize + d)); for (const t of tabs.values()) { if (!t.term) continue; t.term.options.fontSize = fontSize; try { t.fit.fit(); } catch {} } };
+$('btnZoomIn').onclick = () => zoom(1); $('btnZoomOut').onclick = () => zoom(-1);
+const toggleFind = () => { $('findbar').classList.toggle('hidden'); if (!$('findbar').classList.contains('hidden')) $('findInput').focus(); };
+$('btnFind').onclick = toggleFind; $('findClose').onclick = toggleFind;
+$('findInput').onkeydown = e => { const t = tabs.get(activeId); if (e.key === 'Enter' && t && t.search) e.shiftKey ? t.search.findPrevious(e.target.value) : t.search.findNext(e.target.value); };
+$('findNext').onclick = () => tabs.get(activeId)?.search?.findNext($('findInput').value);
+$('findPrev').onclick = () => tabs.get(activeId)?.search?.findPrevious($('findInput').value);
+
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.code === 'KeyN') { e.preventDefault(); openDlg(null); }
+  if (e.ctrlKey && e.code === 'KeyT') { e.preventDefault(); $('btnLocal').click(); }
+  if (e.ctrlKey && e.shiftKey && e.code === 'KeyF') { e.preventDefault(); toggleFind(); }
+  if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); quickSplit('h'); }
+  if (e.ctrlKey && e.shiftKey && e.code === 'KeyE') { e.preventDefault(); quickSplit('v'); }
+  if (e.ctrlKey && !e.shiftKey && e.code === 'KeyW') { e.preventDefault(); activeId && closeTab(activeId); }
+  if (e.ctrlKey && e.code === 'Tab') { e.preventDefault(); const k = [...wsps.values()]; if (k.length) activateWs(k[(k.indexOf(activeWs) + 1) % k.length]); }
+  if (e.ctrlKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoom(1); }
+  if (e.ctrlKey && e.key === '-') { e.preventDefault(); zoom(-1); }
+  if (e.key === 'Escape') { $('modal').classList.add('hidden'); $('macroModal').classList.add('hidden'); $('findbar').classList.add('hidden'); }
+});
+window.addEventListener('resize', () => { for (const t of tabs.values()) try { t.fit?.fit(); } catch {} });
+loadSessions();

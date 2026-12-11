@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="20" y1="20" x2="236" y2="236"><stop offset="0" stop-color="#00f0ff"/><stop offset="1" stop-color="#8a5cff"/></linearGradient>
+<radialGradient id="bg" cx="0.3" cy="0.2" r="1"><stop offset="0" stop-color="#12142a"/><stop offset="0.6" stop-color="#05050c"/><stop offset="1" stop-color="#000"/></radialGradient>
+<filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<rect x="10" y="10" width="236" height="236" rx="56" fill="url(#bg)" stroke="url(#g)" stroke-width="6"/>
+<g filter="url(#glow)" fill="none" stroke="url(#g)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+<polyline points="68,86 120,128 68,170"/><line x1="140" y1="172" x2="190" y2="172"/></g>
+<circle cx="196" cy="68" r="11" fill="#2dff8a" filter="url(#glow)"/>
+</svg>

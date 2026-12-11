@@ -1,0 +1,27 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const inv = (c, ...a) => ipcRenderer.invoke(c, ...a);
+const on = (c, cb) => ipcRenderer.on(c, (_e, ...a) => cb(...a));
+
+contextBridge.exposeInMainWorld('api', {
+  sessions: { list: () => inv('sessions:list'), save: s => inv('sessions:save', s), del: ids => inv('sessions:delete', ids), export: () => inv('sessions:export'), import: () => inv('sessions:import') },
+  clip: { read: () => inv('clip:read'), write: t => ipcRenderer.send('clip:write', t) },
+  pickKey: () => inv('dlg:openKey'),
+  filePath: f => webUtils.getPathForFile(f),
+  rdp: { start: (id, cfg, rect) => inv('rdp:start', id, cfg, rect), cmd: (id, o) => ipcRenderer.send('rdp:cmd', id, o), close: id => ipcRenderer.send('rdp:close', id), onEvent: cb => on('rdp:event', cb) },
+  serialList: () => inv('serial:list'),
+  vncOpen: (h, p) => inv('vnc:open', h, p),
+  check: targets => inv('net:check', targets),
+  forgetHost: (h, p) => inv('hosts:forget', h, p),
+  ssh: {
+    connect: (id, cfg) => inv('ssh:connect', id, cfg),
+    write: (id, d) => ipcRenderer.send('ssh:write', id, d),
+    resize: (id, c, r) => ipcRenderer.send('ssh:resize', id, c, r),
+    close: id => ipcRenderer.send('ssh:close', id),
+    onData: cb => on('ssh:data', cb), onClosed: cb => on('ssh:closed', cb), onSftpReady: cb => on('sftp:ready', cb)
+  },
+  sftp: {
+    list: (id, d) => inv('sftp:list', id, d), mkdir: (id, d) => inv('sftp:mkdir', id, d),
+    rename: (id, a, b) => inv('sftp:rename', id, a, b), del: (id, p, d) => inv('sftp:delete', id, p, d),
+    download: (id, items) => inv('sftp:download', id, items), upload: (id, dir, paths) => inv('sftp:upload', id, dir, paths)
+  }
+});

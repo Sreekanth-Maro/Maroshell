@@ -1,0 +1,90 @@
+{
+  "name": "maroshell",
+  "version": "1.0.0",
+  "description": "Maroshell - SSH, SFTP, VNC, RDP and WSL terminal client for Windows",
+  "main": "main.js",
+  "author": "MaroConnect",
+  "scripts": {
+    "start": "electron .",
+    "dist": "node tools/build-rdphost.js && electron-builder --win nsis",
+    "icon": "electron tools/makeicon.js",
+    "build:rdp": "node tools/build-rdphost.js"
+  },
+  "build": {
+    "appId": "com.maroshell.app",
+    "productName": "Maroshell",
+    "npmRebuild": false,
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**",
+      "node_modules/@serialport/**"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Maroshell",
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "artifactName": "Maroshell-Setup-${version}.exe"
+    },
+    "directories": {
+      "output": "dist"
+    },
+    "extraResources": [
+      {
+        "from": "build/rdphost.exe",
+        "to": "rdphost.exe"
+      }
+    ]
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "@aws-sdk/lib-storage": "^3.1189.0",
+    "@novnc/novnc": "^1.7.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-search": "^0.16.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0",
+    "basic-ftp": "^6.2.6",
+    "node-pty": "^1.1.0",
+    "serialport": "^13.0.0",
+    "ssh2": "^1.17.0",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "allowScripts": {
+    "electron@45.7.0": true
+  },
+  "license": "SEE LICENSE IN LICENSE",
+  "keywords": [
+    "ssh",
+    "sftp",
+    "terminal",
+    "vnc",
+    "rdp",
+    "serial",
+    "ftp",
+    "s3",
+    "wsl",
+    "electron",
+    "mobaxterm-alternative"
+  ]
+}

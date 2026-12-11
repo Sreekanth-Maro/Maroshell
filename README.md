@@ -1,0 +1,57 @@
+<p align="center"><img src="renderer/logo.svg" width="96" alt="Maroshell logo"></p>
+<h1 align="center">Maroshell</h1>
+<p align="center">A very dark, tabbed, multi-protocol terminal and file-transfer client for Windows —<br>SSH · SFTP · Telnet · Mosh · RDP · VNC · FTP/FTPS · S3 · Serial · WSL · local shell.</p>
+
+![Maroshell screenshot](docs/screenshot.png)
+
+## Features
+
+| | |
+|---|---|
+| **Sessions** | Saved sessions in folders, quick-connect filter, duplicate / import / export, **passwords and key passphrases saved encrypted**, live online/offline dot on every session |
+| **SSH** | Password, private key (+ passphrase) or OpenSSH agent login · keep-alive · startup command · local port forwarding · host-key verification (trust on first use, changed keys refused) |
+| **SFTP** | Side panel in every SSH tab: browse, upload/download files and folders, drag-and-drop from Explorer, rename, delete, new folder |
+| **Other protocols** | Telnet · Mosh (through WSL) · **RDP in a tab** (Microsoft's own RDP engine, so NLA, clipboard, audio and dynamic resolution work) · VNC (built-in, with clipboard) · FTP / explicit FTPS · Amazon S3 and S3-compatible (MinIO, Wasabi, R2…) · Serial (COM) · WSL · local PowerShell |
+| **Workspace** | Tabs, **split panes** (mix any session types, draggable dividers), **MultiExec** (type once, send to all), **macros** (record / edit / replay with `{{sleep:ms}}`), find in scrollback, font zoom |
+| **Copy / paste** | Select to copy, right-click to paste, `Ctrl+Shift+C/V`, `Shift+Insert`; VNC clipboard syncs both ways |
+| **Look** | OLED-black theme, neon accents, custom title bar |
+
+### Shortcuts
+
+`Ctrl+N` new session · `Ctrl+T` local shell · `Ctrl+Shift+D` split right · `Ctrl+Shift+E` split down · `Ctrl+W` close pane · `Ctrl+Tab` next tab · `Ctrl+Shift+F` find · `Ctrl +/-` font size
+
+## Install
+
+Download `Maroshell-Setup-<version>.exe` from the Releases page and run it (no admin rights needed). The installer is **not code-signed**, so Windows SmartScreen may warn: choose *More info → Run anyway*. Uninstalling keeps your sessions.
+
+## Build from source
+
+```
+npm install
+npm start        # run
+npm run dist     # build dist\Maroshell-Setup-<version>.exe
+```
+
+Node 20+ and Windows. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Where your data lives
+
+`%APPDATA%\maroshell\` — `sessions.json` (secrets encrypted with Windows' per-user protection), `known_hosts.json`. Details and caveats in [SECURITY.md](SECURITY.md).
+
+## Known limitations
+
+- **X11 forwarding / built-in X server** is not included (WSL GUI apps work through WSLg).
+- **Mosh** needs `mosh` installed inside your WSL distribution.
+- **RDP** uses Windows' built-in RDP client control (`mstscax.dll`) hosted by a small helper, `rdphost.exe`, which is drawn as a borderless window over the tab. It is hidden automatically while a menu or dialog is open. Inside it, use Windows' own shortcuts (e.g. `Ctrl+Alt+End` for Ctrl+Alt+Del).
+- S3: folders cannot be renamed; deleting a whole bucket is intentionally unsupported.
+- Windows only for now. Not yet tested: serial devices, key/agent login against real servers, a full RDP/VNC desktop session on a real remote host.
+
+## License
+
+**Free to download and use — personal, business, commercial or not — but you may not sell it.**
+
+Maroshell is © MaroConnect and released under the [MIT License with the Commons Clause](LICENSE). You can use, copy, modify and share it freely, including inside a company. You cannot sell it, or sell a product or service (hosting, paid support or consulting included) whose value comes mainly from Maroshell.
+
+This makes Maroshell *source-available* rather than "open source" in the Open Source Initiative's strict sense, because the OSI definition does not allow restrictions on selling.
+
+Third-party components keep their own licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Not affiliated with Mobatek / MobaXterm.

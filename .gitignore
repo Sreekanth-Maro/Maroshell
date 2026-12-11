@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+Thumbs.db
+# never commit exported session files (they can contain passwords)
+*-sessions.json
+sessions.json
+known_hosts.json
+.env
+build/rdphost.exe
