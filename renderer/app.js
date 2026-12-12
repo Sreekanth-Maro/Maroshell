@@ -85,8 +85,6 @@ async function checkAll() {
   if (!targets.length) return;
   status = { ...status, ...(await api.check(targets)) };
   for (const t of targets) if (status[t.id] === undefined) status[t.id] = null;
-  const on = targets.filter(t => status[t.id] !== null).length;
-  $('scount').textContent = `${on}/${targets.length} sessions online`;
   renderTree();
 }
 setInterval(checkAll, 30000);

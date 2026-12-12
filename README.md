@@ -22,7 +22,9 @@
 
 ## Install
 
-Download `MaroShell-Setup-<version>.exe` from the Releases page and run it (no admin rights needed). The installer is **not code-signed**, so Windows SmartScreen may warn: choose *More info → Run anyway*. Uninstalling keeps your sessions.
+Download `MaroShell-Setup-<version>.exe` from the [Releases page](https://github.com/Sreekanth-Maro/Maroshell/releases) and run it (no admin rights needed). The installer is **not code-signed**, so Windows SmartScreen may warn: choose *More info → Run anyway*. Uninstalling keeps your sessions.
+
+**All versions:** every released version is listed at [github.com/Sreekanth-Maro/Maroshell/tags](https://github.com/Sreekanth-Maro/Maroshell/tags). To get the installer for a version, open it from there (or from the Releases page) and download `MaroShell-Setup-<version>.exe` under *Assets*. The *Source code* archives are not the installer.
 
 ## Build from source
 

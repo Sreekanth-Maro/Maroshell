@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.1
+Removed the "N/M sessions online" counter from the status bar (the coloured dots on each session still show status).
+
 ## 1.1.0
 Security and reliability release. Found by an end-to-end test pass plus a code review; each fix has a regression test.
 
