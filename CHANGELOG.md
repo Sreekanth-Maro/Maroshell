@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.1
+**Remote monitoring now works on Windows servers too.** MaroShell detects the server type on connect: Linux is read from `/proc`, Windows (OpenSSH for Windows) is read with a short read-only PowerShell command, so the same bar shows host name, CPU %, RAM, network up/down, uptime, logged-on user (xN sessions) and every fixed drive (C:, D:, E: ...). Windows hosts are sampled about every 5 seconds because PowerShell is heavier. Other systems show a short "supports Linux and Windows" note.
+
 ## 1.2.0
 **Remote monitoring bar** (like MobaXterm): every SSH pane shows a live status bar under the terminal with host name, CPU % with a mini graph, RAM used / total, network upload and download (Mb/s), uptime, logged-in user (xN sessions) and disk usage per mount. Colours turn amber / red when CPU or RAM is high or a disk is nearly full. Toggle it with the new **Monitor** toolbar button (remembered across restarts). Works on Linux servers; other systems show a short "needs Linux" note.
 It reads `/proc` through a second SSH channel every 3 seconds, read-only, nothing is installed on the server, and it stops automatically when you turn it off or close the tab.

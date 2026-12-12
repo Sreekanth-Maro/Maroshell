@@ -401,12 +401,12 @@ const closeTab = id => { const t = tabs.get(id); if (t) closeLeaf(t); };
 // ---------- remote monitoring bar ----------
 let monitorOn = localStorage.getItem('monitor') !== '0';
 const fmtB = n => n >= 1073741824 ? (n / 1073741824).toFixed(2) + ' GB' : (n / 1048576).toFixed(0) + ' MB';
-const fmtUp = s => s >= 86400 ? Math.floor(s / 86400) + ' days' : s >= 3600 ? Math.floor(s / 3600) + ' hours' : Math.max(1, Math.floor(s / 60)) + ' min';
+const fmtUp = s => s >= 86400 ? (d => d + (d === 1 ? ' day' : ' days'))(Math.floor(s / 86400)) : s >= 3600 ? Math.floor(s / 3600) + ' hours' : Math.max(1, Math.floor(s / 60)) + ' min';
 const fmtRate = v => (v >= 100 ? v.toFixed(0) : v.toFixed(2)) + ' Mb/s';
 function monItem(cls, label, title) { const d = document.createElement('span'); d.className = 'mi ' + cls; if (title) d.title = title; const l = document.createElement('span'); l.className = 'ml'; l.textContent = label; d.appendChild(l); return d; }
 function renderMon(t, m) {
   const bar = t.monEl; if (!bar) return;
-  if (m.unsupported) { bar.textContent = 'Monitoring needs a Linux server (/proc)'; bar.classList.remove('hidden'); bar.classList.add('na'); return; }
+  if (m.unsupported) { bar.textContent = 'Monitoring supports Linux and Windows servers'; bar.classList.remove('hidden'); bar.classList.add('na'); return; }
   bar.classList.remove('na');
   if (m.cpu != null) { t.monHist.push(m.cpu); if (t.monHist.length > 40) t.monHist.shift(); }
   bar.textContent = '';

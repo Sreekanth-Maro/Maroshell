@@ -179,6 +179,22 @@ const MON_CMD = [
   'echo "S:$(id -un 2>/dev/null) $(who 2>/dev/null | grep -c "^$(id -un 2>/dev/null) ")"',
   `df -P -k 2>/dev/null | awk 'NR>1 && $1 ~ /^\\/dev\\// && $1 !~ /loop/ {print "D:"$6" "$5" "$3" "$2" "$1}'`
 ].join('\n');
+// Windows servers (OpenSSH for Windows): same line protocol, produced by PowerShell. Sent as -EncodedCommand so it works from cmd.exe or PowerShell alike.
+const WIN_PS = [
+  "$ErrorActionPreference='SilentlyContinue';$ProgressPreference='SilentlyContinue'",
+  "$os=Get-CimInstance Win32_OperatingSystem",
+  "'H:'+$env:COMPUTERNAME",
+  "'U:'+[int]((Get-Date)-$os.LastBootUpTime).TotalSeconds",
+  "'P:'+[int](Get-CimInstance Win32_Processor|Measure-Object -Property LoadPercentage -Average).Average",
+  "'M:MemTotal: '+$os.TotalVisibleMemorySize",
+  "'M:MemAvailable: '+$os.FreePhysicalMemory",
+  "$r=0;$t=0;foreach($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){if($n.OperationalStatus -eq 'Up' -and $n.NetworkInterfaceType -ne 'Loopback' -and $n.NetworkInterfaceType -ne 'Tunnel'){$s=$n.GetIPv4Statistics();$r+=$s.BytesReceived;$t+=$s.BytesSent}}",
+  "'N:'+$r+' '+$t",
+  "$u=$env:USERNAME;$c=0;foreach($l in (quser 2>$null)){$f=($l -replace '^[> ]+','') -split '\\s+';if($f[0] -ieq $u){$c++}}",
+  "'S:'+$u+' '+$c",
+  "foreach($d in Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3'){if($d.Size){$id=$d.DeviceID.TrimEnd(':');'D:'+$id+' '+[int](100*($d.Size-$d.FreeSpace)/$d.Size)+'% '+[long](($d.Size-$d.FreeSpace)/1KB)+' '+[long]($d.Size/1KB)+' '+$id}}"
+].join('\n');
+const WIN_CMD = 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + Buffer.from(WIN_PS, 'utf16le').toString('base64');
 function parseMon(out, st) {
   if (/UNSUPPORTED/.test(out)) return { unsupported: true };
   const r = { disks: [] }; const mem = {}; const now = Date.now(); let seen = 0;
@@ -186,6 +202,7 @@ function parseMon(out, st) {
     const k = line[0], v = line.slice(2).trim(); if (line[1] !== ':') continue; seen++;
     if (k === 'H') r.host = v;
     else if (k === 'U') r.uptime = Number(v) || 0;
+    else if (k === 'P') r.cpu = Math.max(0, Math.min(100, Number(v) || 0)); // Windows reports CPU % directly
     else if (k === 'C') { const n = v.split(/\s+/).map(Number); const idle = (n[3] || 0) + (n[4] || 0), total = n.reduce((x, y) => x + (y || 0), 0);
       if (st.cpu) { const dt = total - st.cpu.total, di = idle - st.cpu.idle; if (dt > 0) r.cpu = Math.max(0, Math.min(100, Math.round(100 * (1 - di / dt)))); }
       st.cpu = { total, idle }; }
@@ -202,19 +219,28 @@ function parseMon(out, st) {
 }
 function startMonitor(entry, tabId) {
   if (entry.mon) return;
-  const st = { cpu: null, net: null, busy: false, fails: 0 };
+  const st = { cpu: null, net: null, busy: false, fails: 0, mode: null, idx: 0 };
+  const CANDS = ['linux', 'win']; // detect the server type on the first ticks
   const tick = () => {
-    if (st.busy || !entry.mon) return; st.busy = true;
+    if (st.busy || !entry.mon) return;
+    const cur = st.mode || CANDS[st.idx];
+    if (cur === 'win' && st.mode && Date.now() - st.last < 4500) return; // PowerShell is heavier: sample Windows hosts every ~5 s
+    st.busy = true; st.last = Date.now();
     let out = '', finished = false; const fin = () => { if (!finished) { finished = true; st.busy = false; } };
     try {
-      entry.client.exec(MON_CMD, (err, ch) => {
+      entry.client.exec(cur === 'win' ? WIN_CMD : MON_CMD, (err, ch) => {
         if (err) { fin(); if (++st.fails >= 3) stopMonitor(entry); return; }
         ch.on('data', d => { if (out.length < 20000) out += d; }); ch.stderr.on('data', () => {});
-        ch.on('close', () => { fin(); const r = parseMon(out, st); if (!r) return; st.fails = 0;
-          if (r.unsupported) { send('mon:data', tabId, r); stopMonitor(entry); } else send('mon:data', tabId, r); });
+        ch.on('close', () => {
+          fin(); const r = parseMon(out, st);
+          if (r && !r.unsupported) { st.mode = cur; st.fails = 0; send('mon:data', tabId, r); return; }
+          st.cpu = st.net = null;
+          if (!st.mode) { if (++st.idx < CANDS.length) return tick(); send('mon:data', tabId, { unsupported: true }); stopMonitor(entry); return; } // neither Linux nor Windows
+          if (++st.fails >= 5) stopMonitor(entry);
+        });
       });
     } catch { fin(); }
-    setTimeout(fin, 8000); // never let one stuck command block monitoring forever
+    setTimeout(fin, 12000); // never let one stuck command block monitoring forever
   };
   entry.mon = setInterval(tick, 3000); tick();
 }
