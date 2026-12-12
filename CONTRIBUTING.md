@@ -1,4 +1,4 @@
-# Contributing to Maroshell
+# Contributing to MaroShell
 
 Thanks for helping! Bug reports, features and pull requests are welcome.
 
@@ -9,7 +9,7 @@ git clone <your fork>
 cd maroshell
 npm install
 npm start          # run from source
-npm run dist       # build dist\Maroshell-Setup-<version>.exe
+npm run dist       # build dist\MaroShell-Setup-<version>.exe
 npm run build:rdp  # compile the RDP helper (tools/rdphost/RdpHost.cs) with Windows' built-in C# compiler
 npm run icon       # regenerate build/icon.ico from renderer/logo.svg
 ```

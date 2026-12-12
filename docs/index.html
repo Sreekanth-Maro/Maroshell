@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Maroshell — SSH, SFTP, RDP, VNC and more in one dark terminal for Windows</title>
+<title>MaroShell — SSH, SFTP, RDP, VNC and more in one dark terminal for Windows</title>
 <meta name="description" content="Free tabbed, split-pane multi-protocol terminal for Windows: SSH, SFTP, Telnet, Mosh, RDP, VNC, FTP, S3, Serial, WSL.">
 <link rel="icon" href="logo.svg">
 <style>
@@ -24,14 +24,14 @@ footer{padding:30px 20px 60px;color:#6b7488;font-size:14px;border-top:1px solid 
 </head>
 <body>
 <div class="hero">
-  <img class="logo" src="logo.svg" alt="Maroshell logo">
-  <h1>Maroshell</h1>
+  <img class="logo" src="logo.svg" alt="MaroShell logo">
+  <h1>MaroShell</h1>
   <p class="sub">One very dark, tabbed terminal for everything you connect to: SSH · SFTP · Telnet · Mosh · RDP · VNC · FTP · S3 · Serial · WSL.</p>
   <a class="btn" id="dl" href="#">Download for Windows</a>
   <div class="note" id="ver">Free for personal and commercial use · Windows 10/11 · 64-bit</div>
 </div>
 <section>
-  <img class="shot" src="screenshot.png" alt="Maroshell screenshot">
+  <img class="shot" src="screenshot.png" alt="MaroShell screenshot">
   <div class="grid">
     <div class="card"><b>Saved sessions</b><br>Folders, live online/offline dots, passwords saved encrypted, import / export.</div>
     <div class="card"><b>Split panes</b><br>Mix SSH, VNC, RDP, local and WSL in one tab. MultiExec types into all at once.</div>
@@ -41,7 +41,7 @@ footer{padding:30px 20px 60px;color:#6b7488;font-size:14px;border-top:1px solid 
     <div class="card"><b>Copy &amp; paste that just works</b><br>Select to copy, right-click to paste.</div>
   </div>
   <h2>Install</h2>
-  <p>Run <code>Maroshell-Setup-x.y.z.exe</code>. It does not need admin rights. The installer is not code-signed yet, so Windows SmartScreen may warn: click <b>More info → Run anyway</b>. To verify your download, compare its SHA-256 with <code>SHA256SUMS.txt</code> on the release page.</p>
+  <p>Run <code>MaroShell-Setup-x.y.z.exe</code>. It does not need admin rights. The installer is not code-signed yet, so Windows SmartScreen may warn: click <b>More info → Run anyway</b>. To verify your download, compare its SHA-256 with <code>SHA256SUMS.txt</code> on the release page.</p>
   <h2>License</h2>
   <p>Free to use, personal or commercial. You may not sell it. MIT + Commons Clause — see the <a id="lic" href="#">LICENSE</a>.</p>
 </section>
@@ -52,12 +52,13 @@ const owner = location.hostname.split('.')[0], repo = location.pathname.split('/
 if (location.hostname.endsWith('github.io') && repo) {
   const base = `https://github.com/${owner}/${repo}`;
   document.getElementById('repo').href = base; document.getElementById('lic').href = base + '/blob/main/LICENSE';
-  document.getElementById('dl').href = base + '/releases/latest';
-  fetch(`https://api.github.com/repos/${owner}/${repo}/releases/latest`).then(r => r.ok ? r.json() : null).then(rel => {
-    if (!rel) return;
+  document.getElementById('dl').href = base + '/releases';
+  // /releases/latest ignores pre-releases, so read the newest published release of any kind
+  fetch(`https://api.github.com/repos/${owner}/${repo}/releases?per_page=5`).then(r => r.ok ? r.json() : null).then(list => {
+    const rel = (list || []).find(x => !x.draft && (x.assets || []).some(a => /Setup.*\.exe$/i.test(a.name))); if (!rel) return;
     const a = (rel.assets || []).find(x => /Setup.*\.exe$/i.test(x.name)); if (!a) return;
     document.getElementById('dl').href = a.browser_download_url;
-    document.getElementById('dl').textContent = 'Download ' + rel.tag_name + ' for Windows';
+    document.getElementById('dl').textContent = 'Download ' + rel.tag_name + (rel.prerelease ? ' (beta)' : '') + ' for Windows';
     document.getElementById('ver').textContent = `${(a.size / 1048576).toFixed(0)} MB · ${a.download_count} downloads · free for personal and commercial use`;
   }).catch(() => {});
 }

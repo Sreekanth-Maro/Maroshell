@@ -1,8 +1,8 @@
-<p align="center"><img src="renderer/logo.svg" width="96" alt="Maroshell logo"></p>
-<h1 align="center">Maroshell</h1>
+<p align="center"><img src="renderer/logo.svg" width="96" alt="MaroShell logo"></p>
+<h1 align="center">MaroShell</h1>
 <p align="center">A very dark, tabbed, multi-protocol terminal and file-transfer client for Windows —<br>SSH · SFTP · Telnet · Mosh · RDP · VNC · FTP/FTPS · S3 · Serial · WSL · local shell.</p>
 
-![Maroshell screenshot](docs/screenshot.png)
+![MaroShell screenshot](docs/screenshot.png)
 
 ## Features
 
@@ -22,14 +22,14 @@
 
 ## Install
 
-Download `Maroshell-Setup-<version>.exe` from the Releases page and run it (no admin rights needed). The installer is **not code-signed**, so Windows SmartScreen may warn: choose *More info → Run anyway*. Uninstalling keeps your sessions.
+Download `MaroShell-Setup-<version>.exe` from the Releases page and run it (no admin rights needed). The installer is **not code-signed**, so Windows SmartScreen may warn: choose *More info → Run anyway*. Uninstalling keeps your sessions.
 
 ## Build from source
 
 ```
 npm install
 npm start        # run
-npm run dist     # build dist\Maroshell-Setup-<version>.exe
+npm run dist     # build dist\MaroShell-Setup-<version>.exe
 ```
 
 Node 20+ and Windows. See [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -50,8 +50,8 @@ Node 20+ and Windows. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **Free to download and use — personal, business, commercial or not — but you may not sell it.**
 
-Maroshell is © MaroConnect and released under the [MIT License with the Commons Clause](LICENSE). You can use, copy, modify and share it freely, including inside a company. You cannot sell it, or sell a product or service (hosting, paid support or consulting included) whose value comes mainly from Maroshell.
+MaroShell is © MaroConnect and released under the [MIT License with the Commons Clause](LICENSE). You can use, copy, modify and share it freely, including inside a company. You cannot sell it, or sell a product or service (hosting, paid support or consulting included) whose value comes mainly from MaroShell.
 
-This makes Maroshell *source-available* rather than "open source" in the Open Source Initiative's strict sense, because the OSI definition does not allow restrictions on selling.
+This makes MaroShell *source-available* rather than "open source" in the Open Source Initiative's strict sense, because the OSI definition does not allow restrictions on selling.
 
 Third-party components keep their own licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Not affiliated with Mobatek / MobaXterm.

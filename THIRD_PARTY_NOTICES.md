@@ -1,6 +1,6 @@
 # Third-party software
 
-Maroshell is licensed under MIT + Commons Clause (see `LICENSE`); the components below keep their own licenses. It is built on these open-source projects, each under its own license:
+MaroShell is licensed under MIT + Commons Clause (see `LICENSE`); the components below keep their own licenses. It is built on these open-source projects, each under its own license:
 
 | Project | License | Used for |
 |---|---|---|
@@ -16,6 +16,6 @@ Maroshell is licensed under MIT + Commons Clause (see `LICENSE`); the components
 | Microsoft RDP ActiveX control (`mstscax.dll`) | Part of Windows; used through COM, not redistributed | RDP sessions |
 | [electron-builder](https://www.electron.build/) | MIT | Packaging (build-time only) |
 
-MPL-2.0 is file-level: if you modify noVNC's own files you must publish those modifications under MPL-2.0. Maroshell's own code is unaffected.
+MPL-2.0 is file-level: if you modify noVNC's own files you must publish those modifications under MPL-2.0. MaroShell's own code is unaffected.
 
-"MobaXterm" is a trademark of Mobatek. Maroshell is an independent project and is not affiliated with or endorsed by Mobatek.
+"MobaXterm" is a trademark of Mobatek. MaroShell is an independent project and is not affiliated with or endorsed by Mobatek.

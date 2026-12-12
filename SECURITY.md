@@ -1,6 +1,6 @@
 # Security policy
 
-Maroshell stores credentials and opens network connections, so security reports are taken seriously.
+MaroShell stores credentials and opens network connections, so security reports are taken seriously.
 
 **Please do not open a public issue for a vulnerability.** Use GitHub's *private vulnerability reporting* (Security tab → "Report a vulnerability") on this repository, and include steps to reproduce and the version.
 

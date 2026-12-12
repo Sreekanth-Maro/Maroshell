@@ -1,7 +1,7 @@
 {
   "name": "maroshell",
-  "version": "1.0.0",
-  "description": "Maroshell - SSH, SFTP, VNC, RDP and WSL terminal client for Windows",
+  "version": "1.0.1",
+  "description": "MaroShell - SSH, SFTP, VNC, RDP and WSL terminal client for Windows",
   "main": "main.js",
   "author": "MaroConnect",
   "scripts": {
@@ -12,7 +12,7 @@
   },
   "build": {
     "appId": "com.maroshell.app",
-    "productName": "Maroshell",
+    "productName": "MaroShell",
     "npmRebuild": false,
     "files": [
       "main.js",
@@ -35,7 +35,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Maroshell",
+      "shortcutName": "MaroShell",
       "deleteAppDataOnUninstall": false,
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",

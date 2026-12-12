@@ -543,3 +543,4 @@ document.addEventListener('keydown', e => {
 });
 window.addEventListener('resize', () => { for (const t of tabs.values()) try { t.fit?.fit(); } catch {} });
 loadSessions();
+window.api.version().then(v => { $('sver').textContent = 'v' + v; });

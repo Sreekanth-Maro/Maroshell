@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ws://127.0.0.1:*; script-src 'self'">
-<title>Maroshell</title>
+<title>MaroShell</title>
 <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="titlebar"><img src="logo.svg" class="tlogo"><span>Maroshell</span></div>
+<div id="titlebar"><img src="logo.svg" class="tlogo"><span>MaroShell</span></div>
 <div id="toolbar">
   <button id="btnNew" title="New session (Ctrl+N)"><span class="ic">＋</span>Session</button>
   <button id="btnLocal" title="Local terminal (Ctrl+T)"><span class="ic">❯_</span>Local</button>
@@ -39,14 +39,14 @@
   <div id="work">
     <div id="tabs"></div>
     <div id="panes">
-      <div id="welcome"><img src="logo.svg"><h1>Maroshell</h1>
+      <div id="welcome"><img src="logo.svg"><h1>MaroShell</h1>
         <p>Double-click a saved session · <b>Ctrl+N</b> new session · <b>Ctrl+T</b> local terminal</p>
         <p>Copy: select text (auto) or Ctrl+Shift+C &nbsp;·&nbsp; Paste: right-click or Ctrl+Shift+V</p></div>
     </div>
     <div id="findbar" class="hidden"><input id="findInput" placeholder="Find..."><button id="findPrev">↑</button><button id="findNext">↓</button><button id="findClose">✕</button></div>
   </div>
 </div>
-<div id="status"><span id="stext">Ready</span><span id="scount"></span></div>
+<div id="status"><span id="stext">Ready</span><span id="scount"></span><span id="sver" title="MaroShell version"></span></div>
 
 <div id="modal" class="hidden"><div class="dlg">
   <h3 id="dlgTitle">Session settings</h3>

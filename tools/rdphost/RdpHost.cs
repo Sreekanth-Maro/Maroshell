@@ -1,5 +1,5 @@
 // RdpHost - hosts Microsoft's RDP ActiveX control (mstscax.dll, the engine behind mstsc.exe: NLA/CredSSP, clipboard,
-// audio, dynamic resolution) in a borderless window OWNED by Maroshell's main window and positioned over the RDP pane.
+// audio, dynamic resolution) in a borderless window OWNED by MaroShell's main window and positioned over the RDP pane.
 // (A WS_CHILD window cannot be used: Chromium's GPU compositor paints over foreign child windows.)
 // Protocol: JSON lines. stdin <- {"cmd":"connect"|"bounds"|"show"|"hide"|"focus"|"close", ...}   stdout -> {"ev":...}
 // Written for the C# 5 compiler that ships with Windows (.NET Framework 4.x) so no SDK is needed to build it.
@@ -51,7 +51,7 @@ class HostForm : Form
         this.parent = parent; this.output = output;
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual;
         BackColor = Color.Black; Size = new Size(640, 480);
-        IntPtr h = Handle; // force creation, then make Maroshell's window our owner (stays above it, hides when it minimizes)
+        IntPtr h = Handle; // force creation, then make MaroShell's window our owner (stays above it, hides when it minimizes)
         SetWindowLongPtr(h, GWLP_HWNDPARENT, parent);
         parentWatch = new System.Windows.Forms.Timer { Interval = 1000 };
         parentWatch.Tick += delegate { if (!IsWindow(this.parent)) Close(); };

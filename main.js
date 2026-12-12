@@ -31,7 +31,7 @@ function migrateOldData() {
 function createWindow() {
   win = new BrowserWindow({
     width: 1380, height: 820, minWidth: 900, minHeight: 540,
-    backgroundColor: '#000000', title: 'Maroshell',
+    backgroundColor: '#000000', title: 'MaroShell',
     icon: path.join(__dirname, 'build', 'icon.png'),
     titleBarStyle: 'hidden', titleBarOverlay: { color: '#000000', symbolColor: '#9aa4b2', height: 36 },
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
@@ -114,6 +114,7 @@ function probe(host, port, timeout = 2500) {
     s.setTimeout(timeout); s.on('connect', () => end(Date.now() - t0)); s.on('timeout', () => end(null)); s.on('error', () => end(null));
   });
 }
+ipcMain.handle('app:version', () => app.getVersion());
 ipcMain.handle('net:check', async (_e, targets) => {
   const out = {};
   await Promise.all(targets.map(async t => { out[t.id] = await probe(t.host, t.port); }));

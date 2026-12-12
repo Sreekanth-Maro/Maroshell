@@ -93,3 +93,4 @@ button,input,select,textarea{font-family:inherit}
 
 .rdp{flex:1;position:relative;min-width:0;background:#000}
 .rdpmsg{padding:22px;font-size:14px;line-height:1.5}
+#sver{opacity:.7}
