@@ -301,18 +301,44 @@ ipcMain.on('mon:start', (_e, id, cfg) => {
 });
 app.on('before-quit', () => { for (const id of [...extMons.keys()]) stopExt(id); });
 
+// ---------- "Follow terminal folder": find the working directory of this tab's login shell on the server ----------
+// The shell is started with the marker env var LC_MARO=<tabId> (sent through the SSH env request; OpenSSH servers accept LC_* by default).
+// A short read-only command then finds the session-leader process carrying that marker in /proc and reads its cwd. Linux servers only.
+function cwdCmd(tabId) {
+  return 'for p in $(grep -l -a -e "LC_MARO=' + tabId + '" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3); do ' +
+    's=$(sed "s/.*) //" /proc/$p/stat 2>/dev/null | awk \'{print $4}\'); [ "$s" = "$p" ] && { readlink /proc/$p/cwd; break; }; done';
+}
+function startCwd(entry, tabId) {
+  if (entry.cwdTimer || !/^\w+$/.test(tabId)) return;
+  let busy = false, last = null;
+  const tick = () => {
+    if (busy || !entry.cwdTimer) return; busy = true; let out = '', done = false; const fin = () => { if (!done) { done = true; busy = false; } };
+    try {
+      entry.client.exec(cwdCmd(tabId), (err, ch) => {
+        if (err) return fin();
+        ch.on('data', d => { if (out.length < 4096) out += d; }); ch.stderr.on('data', () => {});
+        ch.on('close', () => { fin(); const p = out.trim().split('\n')[0]; if (p && p[0] === '/' && p !== last) { last = p; send('cwd:data', tabId, p); } });
+      });
+    } catch { fin(); }
+    setTimeout(fin, 6000);
+  };
+  entry.cwdTimer = setInterval(tick, 1500); tick();
+}
+function stopCwd(entry) { if (entry.cwdTimer) { clearInterval(entry.cwdTimer); entry.cwdTimer = null; } }
+ipcMain.on('cwd:set', (_e, id, on) => { const c = conns.get(id); if (c && c.kind === 'ssh') on ? startCwd(c, id) : stopCwd(c); });
+
 function connectSsh(tabId, cfg, resolve) {
   const client = new Client();
   const entry = { kind: 'ssh', client, stream: null, sftp: null, servers: [],
     write: b => entry.stream && entry.stream.write(b), resize: (c, r) => entry.stream && entry.stream.setWindow(r, c, 0, 0),
-    close: () => { stopMonitor(entry); entry.servers.forEach(s => s.close()); try { client.end(); } catch {} setTimeout(() => { try { client.destroy(); } catch {} }, 1500); } };
+    close: () => { stopMonitor(entry); stopCwd(entry); entry.servers.forEach(s => s.close()); try { client.end(); } catch {} setTimeout(() => { try { client.destroy(); } catch {} }, 1500); } };
   conns.set(tabId, entry);
   let done = false, hostMismatch = false, khBroken = false;
   const fail = msg => { if (!done) { done = true; conns.delete(tabId); try { client.end(); } catch {} resolve({ ok: false, error: msg }); } };
 
   client.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => cfg.password || '')));
   client.on('ready', () => {
-    client.shell({ term: 'xterm-256color', cols: cfg.cols || 120, rows: cfg.rows || 30 }, (err, stream) => {
+    client.shell({ term: 'xterm-256color', cols: cfg.cols || 120, rows: cfg.rows || 30 }, { env: { LC_MARO: tabId } }, (err, stream) => {
       if (err) return fail(err.message);
       entry.stream = stream; done = true;
       stream.on('data', d => send('ssh:data', tabId, d.toString('binary')));
@@ -320,12 +346,13 @@ function connectSsh(tabId, cfg, resolve) {
       stream.on('close', () => client.end());
       resolve({ ok: true });
       if (cfg.monitor) startMonitor(entry, tabId);
+      if (cfg.follow) startCwd(entry, tabId);
       for (const t of cfg.tunnels || []) startTunnel(entry, tabId, t);
     });
     client.sftp((err, sftp) => { if (!err) { entry.files = sftpFiles(sftp); send('sftp:ready', tabId); } });
   });
   client.on('error', e => { if (!done) fail(khBroken ? 'known_hosts.json could not be read, so the server identity cannot be verified. Delete that file in the MaroShell data folder to reset trust, then reconnect.' : hostMismatch ? 'HOST KEY CHANGED for this server (possible man-in-the-middle). If the server was reinstalled, right-click the session > Forget host key.' : e.message); else outText(tabId, `\r\n\x1b[31m[connection error: ${e.message}]\x1b[0m\r\n`); });
-  client.on('close', () => { stopMonitor(entry); entry.servers.forEach(s => s.close()); fail('Connection closed before it was established'); conns.delete(tabId); send('ssh:closed', tabId); });
+  client.on('close', () => { stopMonitor(entry); stopCwd(entry); entry.servers.forEach(s => s.close()); fail('Connection closed before it was established'); conns.delete(tabId); send('ssh:closed', tabId); });
 
   const opts = {
     host: cfg.host, port: Number(cfg.port) || 22, username: cfg.username, readyTimeout: 20000, keepaliveInterval: 15000, tryKeyboard: true,

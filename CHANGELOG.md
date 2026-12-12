@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+**Follow terminal folder.** The SFTP panel of an SSH tab has a new *Follow terminal folder* checkbox (on by default, remembered). When you `cd` in the terminal, the file panel jumps to the same folder. Manual browsing in the panel is never overridden; it only follows when the terminal's folder actually changes.
+- Works on Linux servers with no setup on the server and nothing typed into your terminal: the shell is started with a marker variable (`LC_MARO`, accepted by OpenSSH's default `AcceptEnv LC_*`) and a short read-only check finds the shell's folder every ~1.5 s.
+- Also follows any shell that already announces its folder with the standard OSC 7 escape sequence (works on any server type).
+- Limits: not available on Windows servers; inside tmux/screen or a nested `su`/`sudo -i` shell the original login shell's folder is reported; servers that refuse `LC_*` variables need OSC 7.
+
 ## 1.3.1
 Monitoring is now offered for **SSH and RDP sessions only**. The VNC monitoring option and its settings section were removed (VNC sessions have no bar). RDP monitoring is unchanged.
 

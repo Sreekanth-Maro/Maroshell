@@ -238,7 +238,7 @@ async function connect(cfg, splitDir) {
   const ws = parent ? parent.ws : newWorkspace(cfg);
 
   const el = document.createElement('div'); el.className = 'leaf';
-  const panel = cls => `<div class="sftp ${cls}"><div class="bar"><button data-a="up" title="Parent">⬆</button><button data-a="ref" title="Refresh">⟳</button><button data-a="up2" title="Upload">⇧ Up</button><button data-a="down" title="Download selected">⇩ Down</button><button data-a="mk" title="New folder">＋📁</button><button data-a="del" title="Delete">🗑</button></div><input class="path"><div class="files"></div></div>`;
+  const panel = cls => `<div class="sftp ${cls}"><div class="bar"><button data-a="up" title="Parent">⬆</button><button data-a="ref" title="Refresh">⟳</button><button data-a="up2" title="Upload">⇧ Up</button><button data-a="down" title="Download selected">⇩ Down</button><button data-a="mk" title="New folder">＋📁</button><button data-a="del" title="Delete">🗑</button></div><input class="path">${type === 'ssh' ? '<label class="follow" title="When on, this panel jumps to the folder you cd into in the terminal (Linux servers)"><input type="checkbox" class="fol"> Follow terminal folder</label>' : ''}<div class="files"></div></div>`;
   const body = type === 'vnc' ? '<div class="vnc"></div>'
     : type === 'rdp' ? '<div class="rdp"><div class="rdpmsg"></div></div>'
     : FILEONLY.includes(type) ? panel('full')
@@ -270,6 +270,7 @@ async function connect(cfg, splitDir) {
   const termEl = el.querySelector('.term');
   term.open(termEl); setFocus(t);
 
+  term.parser.registerOscHandler(7, data => { try { const u = new URL(data); if (u.protocol === 'file:') followTo(t, decodeURIComponent(u.pathname)); } catch {} return true; });
   term.onData(d => {
     if (rec && d !== '\x1b[I' && d !== '\x1b[O') rec.text += recEscape(d);
     if (multiExec) { for (const o of tabs.values()) if (o.live && o.term) api.ssh.write(o.id, toBin(d)); } else if (t.live) api.ssh.write(id, toBin(d));
@@ -296,7 +297,7 @@ async function connect(cfg, splitDir) {
   const label = type === 'local' ? 'local shell' : type === 'wsl' ? 'WSL ' + (cfg.distro || '(default)') : `${cfg.username ? cfg.username + '@' : ''}${cfg.host}:${cfg.port} (${type})`;
   term.writeln(`\x1b[36mConnecting to ${label} ...\x1b[0m`);
   try { fit.fit(); } catch {}
-  const r = await api.ssh.connect(id, { ...cfg, cols: term.cols, rows: term.rows, monitor: type === 'ssh' && monitorOn });
+  const r = await api.ssh.connect(id, { ...cfg, cols: term.cols, rows: term.rows, monitor: type === 'ssh' && monitorOn, follow: type === 'ssh' && followOn });
   if (!tabs.has(id)) { if (r.ok) api.ssh.close(id); return; }
   if (!r.ok) { term.writeln(`\x1b[31mConnection failed: ${r.error}\x1b[0m`); leafState(t, 'dead'); setStatus('Failed: ' + r.error); return; }
   leafState(t, 'live'); setStatus(`Connected: ${cfg.name || cfg.host || type}`);
@@ -433,6 +434,16 @@ function setMonitor(on) {
   setStatus(on ? 'Remote monitoring on' : 'Remote monitoring off');
 }
 $('btnMon').onclick = () => setMonitor(!monitorOn); $('btnMon').classList.toggle('on', monitorOn);
+
+// ---------- follow terminal folder ----------
+let followOn = localStorage.getItem('followCwd') !== '0';
+function setFollow(on) {
+  followOn = on; localStorage.setItem('followCwd', on ? '1' : '0');
+  for (const t of tabs.values()) { const f = t.sftpEl && t.sftpEl.querySelector('.fol'); if (f) f.checked = on; if (t.cfg.type === 'ssh' && t.live) api.cwd.set(t.id, on); }
+  setStatus(on ? 'SFTP panel follows the terminal folder' : 'Follow terminal folder off');
+}
+function followTo(t, p) { if (!followOn || !t || !t.sftpEl || p === t.cwd) return; sftpGo(t, p); }
+api.cwd.onData((id, p) => followTo(tabs.get(id), p));
 api.ssh.onData((id, d) => { const t = tabs.get(id); if (t && t.term) t.term.write(fromBin(d)); });
 api.ssh.onClosed(id => { const t = tabs.get(id); if (t && !t.term) { leafState(t, 'dead'); setStatus('Connection closed: ' + (t.cfg.name || t.cfg.host)); } else if (t) { leafState(t, 'dead'); t.term.writeln('\r\n\x1b[33m[Session closed — right-click the tab/pane header to reconnect]\x1b[0m'); } });
 api.ssh.onSftpReady(id => { const t = tabs.get(id); if (t) sftpGo(t, '.'); });
@@ -501,6 +512,7 @@ $('m_close').onclick = () => $('macroModal').classList.add('hidden');
 function setupSftp(t) {
   const el = t.sftpEl, files = el.querySelector('.files'), path = el.querySelector('.path');
   path.onkeydown = e => { if (e.key === 'Enter') sftpGo(t, path.value); };
+  const fol = el.querySelector('.fol'); if (fol) { fol.checked = followOn; fol.onchange = () => setFollow(fol.checked); }
   el.querySelector('.bar').onclick = async e => {
     const a = e.target.dataset.a; if (!a) return;
     if (a === 'up') sftpGo(t, t.cwd.replace(/\/[^/]*\/?$/, '') || '/');

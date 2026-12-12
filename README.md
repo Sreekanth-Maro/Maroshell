@@ -11,7 +11,7 @@
 | **Sessions** | Saved sessions in folders, quick-connect filter, duplicate / import / export, **passwords and key passphrases saved encrypted**, live online/offline dot on every session |
 | **SSH** | Password, private key (+ passphrase) or OpenSSH agent login · keep-alive · startup command · local port forwarding · host-key verification (trust on first use, changed keys refused) |
 | **Remote monitoring** | Live bar under every SSH terminal: host name, CPU % + graph, RAM, network up/down, uptime, user, disk usage per mount (Linux and Windows servers, read-only, nothing installed on the server; Windows shows every drive C:, D:, E: ...). Also for **RDP** (via WMI/WinRM with the saved RDP account). Toggle with the **Monitor** button |
-| **SFTP** | Side panel in every SSH tab: browse, upload/download files and folders, drag-and-drop from Explorer, rename, delete, new folder |
+| **SFTP** | Side panel in every SSH tab: **follows the terminal's current folder** (checkbox, Linux servers), browse, upload/download files and folders, drag-and-drop from Explorer, rename, delete, new folder |
 | **Other protocols** | Telnet · Mosh (through WSL) · **RDP in a tab** (Microsoft's own RDP engine, so NLA, clipboard, audio and dynamic resolution work) · VNC (built-in, with clipboard) · FTP / explicit FTPS · Amazon S3 and S3-compatible (MinIO, Wasabi, R2…) · Serial (COM) · WSL · local PowerShell |
 | **Workspace** | Tabs, **split panes** (mix any session types, draggable dividers), **MultiExec** (type once, send to all), **macros** (record / edit / replay with `{{sleep:ms}}`), find in scrollback, font zoom |
 | **Copy / paste** | Select to copy, right-click to paste, `Ctrl+Shift+C/V`, `Shift+Insert`; VNC clipboard syncs both ways |
