@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('api', {
   filePath: f => webUtils.getPathForFile(f),
   rdp: { start: (id, cfg, rect) => inv('rdp:start', id, cfg, rect), cmd: (id, o) => ipcRenderer.send('rdp:cmd', id, o), close: id => ipcRenderer.send('rdp:close', id), onEvent: cb => on('rdp:event', cb) },
   version: () => inv('app:version'),
+  openLink: u => inv('link:open', u),
   update: { check: () => inv('update:check'), open: u => inv('update:open', u) },
   serialList: () => inv('serial:list'),
   vncOpen: (h, p) => inv('vnc:open', h, p),

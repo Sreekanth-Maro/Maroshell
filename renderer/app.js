@@ -47,7 +47,7 @@ async function loadSessions() { sessions = await api.sessions.list(); renderTree
 function renderTree() {
   const q = $('quick').value.trim().toLowerCase();
   const list = sessions.filter(s => !q || `${s.name} ${s.host} ${s.username} ${s.folder || ''}`.toLowerCase().includes(q));
-  const groups = {};
+  const groups = Object.create(null);
   for (const s of list) (groups[s.folder || 'User sessions'] ||= []).push(s);
   const root = $('sessList'); root.innerHTML = '';
   const names = Object.keys(groups).sort((a, b) => a === 'User sessions' ? -1 : b === 'User sessions' ? 1 : a.localeCompare(b));
@@ -58,7 +58,7 @@ function renderTree() {
     h.innerHTML = `<span>${closed ? '▸' : '▾'}</span><span>📂</span><span class="gn"></span><span class="cnt">${items.length}</span>`;
     h.querySelector('.gn').textContent = g;
     h.onclick = () => { closed ? collapsed.delete(g) : collapsed.add(g); localStorage.setItem('collapsed', JSON.stringify([...collapsed])); renderTree(); };
-    h.oncontextmenu = e => { e.preventDefault(); menu(e, [['Connect all in folder', () => items.forEach(connect)], ['Delete folder & sessions', async () => { if (confirm(`Delete "${g}" and its ${items.length} session(s)?`)) { await api.sessions.del(items.map(i => i.id)); loadSessions(); } }]]); };
+    h.oncontextmenu = e => { e.preventDefault(); menu(e, [['Connect all in folder', () => items.forEach(connect)], ['Delete folder & sessions', async () => { const all = sessions.filter(s => (s.folder || 'User sessions') === g); if (confirm(`Delete "${g}" and its ${all.length} session(s)?`)) { await api.sessions.del(all.map(i => i.id)); loadSessions(); } }]]); };
     root.appendChild(h);
     if (closed) continue;
     for (const s of items) {
@@ -107,7 +107,7 @@ $('quick').onkeydown = e => {
 function setType(t) {
   dlgType = t;
   const p = Number($('f_port').value); if (!p || Object.values(DEFPORT).includes(p)) $('f_port').value = DEFPORT[t] || 22;
-  if (t === 'serial') api.serialList().then(l => { $('comports').innerHTML = l.map(x => `<option value="${x.path}">${x.name.replace(/"/g, '')}</option>`).join(''); });
+  if (t === 'serial') api.serialList().then(l => { const dl = $('comports'); dl.textContent = ''; for (const x of l) { const o = document.createElement('option'); o.value = x.path; o.textContent = x.name; dl.appendChild(o); } });
   refreshDlg();
 }
 function refreshDlg() {
@@ -148,15 +148,15 @@ $('typeBar').onclick = e => { if (e.target.dataset.t) setType(e.target.dataset.t
 $('f_auth').onchange = refreshDlg;
 $('f_browse').onclick = async () => { const p = await api.pickKey(); if (p) $('f_key').value = p; };
 $('dlgCancel').onclick = () => $('modal').classList.add('hidden');
-async function saveDlg() { const s = readDlg(); if (!valid(s)) return null; s.id = await api.sessions.save(s); $('modal').classList.add('hidden'); await loadSessions(); return s; }
+async function saveDlg() { const s = readDlg(); if (!valid(s)) return null; try { s.id = await api.sessions.save(s); } catch (e) { setStatus('Could not save session: ' + e.message); return null; } $('modal').classList.add('hidden'); await loadSessions(); return s; }
 $('dlgSave').onclick = saveDlg;
 $('dlgOk').onclick = async () => { const s = await saveDlg(); if (s) connect(s); };
 $('dlgTmp').onclick = () => { const s = readDlg(); if (!valid(s)) return; $('modal').classList.add('hidden'); connect(s); };
 $('btnNew').onclick = () => openDlg(null);
 $('btnLocal').onclick = () => connect({ type: 'local', name: 'Local shell' });
 $('btnRefresh').onclick = () => { status = {}; renderTree(); checkAll(); setStatus('Checking connectivity…'); };
-$('btnExport').onclick = async () => { const r = await api.sessions.export(); if (r && r.count != null) setStatus(`Exported ${r.count} sessions`); };
-$('btnImport').onclick = async () => { const r = await api.sessions.import(); if (r?.error) setStatus(r.error); else if (r?.count != null) { setStatus(`Imported ${r.count} sessions`); loadSessions(); } };
+$('btnExport').onclick = async () => { try { const r = await api.sessions.export(); if (r?.error) setStatus(r.error); else if (r && r.count != null) setStatus(`Exported ${r.count} sessions`); } catch (e) { setStatus('Export failed: ' + e.message); } };
+$('btnImport').onclick = async () => { try { const r = await api.sessions.import(); if (r?.error) setStatus(r.error); else if (r?.count != null) { setStatus(`Imported ${r.count} sessions`); loadSessions(); } } catch (e) { setStatus('Import failed: ' + e.message); } };
 
 // ---------- workspaces (tabs) holding split leaves ----------
 const wsps = new Map(); let activeWs = null, wsSeq = 0;
@@ -265,7 +265,7 @@ async function connect(cfg, splitDir) {
       black: '#000000', red: '#ff4d6d', green: '#2dff8a', yellow: '#ffd166', blue: '#4d9dff', magenta: '#b07cff', cyan: '#00e5ff', white: '#d6deeb',
       brightBlack: '#4a5268', brightRed: '#ff7a93', brightGreen: '#6dffad', brightYellow: '#ffe08a', brightBlue: '#7ab6ff', brightMagenta: '#c9a3ff', brightCyan: '#6ff3ff', brightWhite: '#ffffff' } });
   const fit = new FitAddon.FitAddon(), search = new SearchAddon.SearchAddon();
-  term.loadAddon(fit); term.loadAddon(search); term.loadAddon(new WebLinksAddon.WebLinksAddon());
+  term.loadAddon(fit); term.loadAddon(search); term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => api.openLink(uri)));
   Object.assign(t, { term, fit, search });
   const termEl = el.querySelector('.term');
   term.open(termEl); setFocus(t);
@@ -284,7 +284,9 @@ async function connect(cfg, splitDir) {
     if ((e.ctrlKey && e.shiftKey && e.code === 'KeyV') || (e.shiftKey && e.code === 'Insert')) { e.preventDefault(); pasteClip(); return false; }
     if (e.ctrlKey && !e.shiftKey && e.code === 'KeyC' && term.hasSelection()) { copySel(); term.clearSelection(); return false; }
     if (e.ctrlKey && !e.shiftKey && e.code === 'KeyV') { e.preventDefault(); pasteClip(); return false; }
-    if (e.ctrlKey && ['KeyN', 'KeyT', 'KeyW', 'Tab'].includes(e.code)) return false;
+    if (e.ctrlKey && e.code === 'Tab') return false;
+    // plain Ctrl+N/T/W belong to the remote shell (readline, vim, tmux); the app uses Ctrl+Shift+N/T/W
+    if (e.ctrlKey && e.shiftKey && ['KeyN', 'KeyT', 'KeyW'].includes(e.code)) return false;
     if (e.ctrlKey && e.shiftKey && ['KeyD', 'KeyE', 'KeyF'].includes(e.code)) return false;
     return true;
   });
@@ -530,12 +532,13 @@ $('findNext').onclick = () => tabs.get(activeId)?.search?.findNext($('findInput'
 $('findPrev').onclick = () => tabs.get(activeId)?.search?.findPrevious($('findInput').value);
 
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey && e.code === 'KeyN') { e.preventDefault(); openDlg(null); }
-  if (e.ctrlKey && e.code === 'KeyT') { e.preventDefault(); $('btnLocal').click(); }
+  const inTerm = !!(e.target.closest && e.target.closest('.xterm')); // inside a terminal, plain Ctrl+N/T/W go to the remote program
+  if (e.ctrlKey && e.code === 'KeyN' && (e.shiftKey || !inTerm)) { e.preventDefault(); openDlg(null); }
+  if (e.ctrlKey && e.code === 'KeyT' && (e.shiftKey || !inTerm)) { e.preventDefault(); $('btnLocal').click(); }
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyF') { e.preventDefault(); toggleFind(); }
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); quickSplit('h'); }
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyE') { e.preventDefault(); quickSplit('v'); }
-  if (e.ctrlKey && !e.shiftKey && e.code === 'KeyW') { e.preventDefault(); activeId && closeTab(activeId); }
+  if (e.ctrlKey && e.code === 'KeyW' && (e.shiftKey || !inTerm)) { e.preventDefault(); activeId && closeTab(activeId); }
   if (e.ctrlKey && e.code === 'Tab') { e.preventDefault(); const k = [...wsps.values()]; if (k.length) activateWs(k[(k.indexOf(activeWs) + 1) % k.length]); }
   if (e.ctrlKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoom(1); }
   if (e.ctrlKey && e.key === '-') { e.preventDefault(); zoom(-1); }

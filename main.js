@@ -1,10 +1,10 @@
+const crypto = require('crypto');
 const { app, BrowserWindow, ipcMain, dialog, clipboard, safeStorage, Menu, screen, shell, net: enet } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const { spawn, execFile } = require('child_process');
-const crypto = require('crypto');
 const { Client } = require('ssh2');
 const { WebSocketServer } = require('ws');
 
@@ -37,6 +37,9 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
   });
   Menu.setApplicationMenu(null);
+  // Never let remote-controlled content (e.g. a link printed by a server) open a window that inherits the preload bridge.
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', e => e.preventDefault());
   for (const e of ['move', 'resize', 'maximize', 'unmaximize', 'minimize', 'restore', 'show', 'hide']) win.on(e, () => rdpApplyAll());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
@@ -51,6 +54,7 @@ app.on('window-all-closed', () => { for (const c of conns.values()) try { c.clos
 // ---------- saved sessions (secrets encrypted with Windows DPAPI via safeStorage) ----------
 const enc = async s => {
   if (!s) return '';
+  s = String(s);
   try { if (await safeStorage.isAsyncEncryptionAvailable()) return 'enc:' + (await safeStorage.encryptStringAsync(s)).toString('base64'); } catch {}
   return safeStorage.isEncryptionAvailable() ? 'enc:' + safeStorage.encryptString(s).toString('base64') : 'raw:' + s;
 };
@@ -61,21 +65,31 @@ const dec = async s => {
   try { if (await safeStorage.isAsyncEncryptionAvailable()) return (await safeStorage.decryptStringAsync(buf)).result; } catch {}
   try { return safeStorage.decryptString(buf); } catch { return ''; }
 };
-const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(userFile(f), 'utf8')); } catch { return d; } };
+const undecryptable = async s => !!s && String(s).startsWith('enc:') && !(await dec(s));
+const readJson = (f, d, strict) => {
+  let txt;
+  try { txt = fs.readFileSync(userFile(f), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return d; throw e; } // transient IO error: abort, never fall back to empty and overwrite
+  try { return JSON.parse(txt); } catch (e) {
+    if (strict) throw new Error(f + ' is unreadable');
+    try { fs.copyFileSync(userFile(f), userFile(f) + '.corrupt-' + Date.now()); } catch {} // keep the damaged file instead of silently replacing it
+    return d;
+  }
+};
 const writeJson = (f, v) => {
   fs.mkdirSync(app.getPath('userData'), { recursive: true });
   const tmp = userFile(f) + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(v, null, 2)); fs.renameSync(tmp, userFile(f)); // atomic: never corrupt saved sessions
 };
 const open = async s => ({ ...s, password: await dec(s.password), passphrase: await dec(s.passphrase) });
 const seal = async s => ({ ...s, password: await enc(s.password), passphrase: await enc(s.passphrase) });
-const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const newId = () => crypto.randomUUID();
 
-ipcMain.handle('sessions:list', () => Promise.all(readJson('sessions.json', []).map(open)));
+ipcMain.handle('sessions:list', async () => { try { return await Promise.all(readJson('sessions.json', []).map(open)); } catch { return []; } });
 ipcMain.handle('sessions:save', async (_e, s) => {
   s.id = s.id || newId();
   const sealed = await seal(s);
   const list = readJson('sessions.json', []); // read after the await so concurrent saves can't clobber each other
   const i = list.findIndex(x => x.id === s.id);
+  if (i >= 0) for (const f of ['password', 'passphrase']) if (!s[f] && await undecryptable(list[i][f])) sealed[f] = list[i][f]; // never overwrite a secret we merely failed to decrypt
   if (i >= 0) list[i] = sealed; else list.push(sealed);
   writeJson('sessions.json', list); return s.id;
 });
@@ -85,7 +99,8 @@ ipcMain.handle('sessions:export', async () => {
   if (r.canceled) return { canceled: true };
   const inc = dialog.showMessageBoxSync(win, { type: 'question', buttons: ['Without passwords', 'Include passwords (plain text)'], defaultId: 0, message: 'Include saved passwords in the export file?', detail: 'Passwords would be readable by anyone who gets the file.' }) === 1;
   const list = (await Promise.all(readJson('sessions.json', []).map(open))).map(s => inc ? s : { ...s, password: '', passphrase: '' });
-  fs.writeFileSync(r.filePath, JSON.stringify(list, null, 2)); return { count: list.length };
+  try { fs.writeFileSync(r.filePath, JSON.stringify(list, null, 2)); } catch (e) { return { error: 'Could not write the file: ' + e.message }; }
+  return { count: list.length };
 });
 ipcMain.handle('sessions:import', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Import sessions', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
@@ -94,7 +109,13 @@ ipcMain.handle('sessions:import', async () => {
   if (!Array.isArray(incoming)) return { error: 'Not a valid sessions file' };
   let n = 0;
   const add = [];
-  for (const s of incoming) { if (!s || (!s.host && !['local', 'wsl'].includes(s.type))) continue; s.id = newId(); add.push(await seal(s)); n++; }
+  const FIELDS = ['type', 'name', 'folder', 'host', 'port', 'username', 'authType', 'password', 'keyPath', 'passphrase', 'startup', 'tunnels', 'distro', 'bucket', 'region', 'endpoint', 'ftps'];
+  for (const raw of incoming) {
+    if (!raw || typeof raw !== 'object' || (!raw.host && !['local', 'wsl'].includes(raw.type))) continue;
+    const s = {}; for (const k of FIELDS) if (raw[k] !== undefined) s[k] = raw[k]; // whitelist: an imported file can never carry e.g. a custom "shell" to execute
+    if (s.host !== undefined) s.host = String(s.host); if (s.port !== undefined) s.port = Number(s.port) || undefined;
+    s.id = newId(); add.push(await seal(s)); n++;
+  }
   const list = readJson('sessions.json', []); list.push(...add);
   writeJson('sessions.json', list); return { count: n };
 });
@@ -109,11 +130,13 @@ ipcMain.handle('dlg:openKey', async () => {
 // ---------- connectivity check (TCP) ----------
 function probe(host, port, timeout = 2500) {
   return new Promise(res => {
-    const t0 = Date.now(); const s = net.connect({ host, port: Number(port) });
+    const pn = Number(port); if (!host || !Number.isInteger(pn) || pn < 1 || pn > 65535) return res(null);
+    const t0 = Date.now(); let s; try { s = net.connect({ host: String(host), port: pn }); } catch { return res(null); }
     const end = v => { s.destroy(); res(v); };
     s.setTimeout(timeout); s.on('connect', () => end(Date.now() - t0)); s.on('timeout', () => end(null)); s.on('error', () => end(null));
   });
 }
+ipcMain.handle('link:open', (_e, url) => { if (typeof url === 'string' && /^https?:\/\//i.test(url)) shell.openExternal(url); });
 ipcMain.handle('app:version', () => app.getVersion());
 // Update check: asks GitHub for the newest stable release. Nothing is sent but the request itself; no auto-download.
 const REPO = 'Sreekanth-Maro/Maroshell';
@@ -139,19 +162,19 @@ const send = (ch, ...a) => { if (win && !win.isDestroyed()) win.webContents.send
 const outText = (id, t) => send('ssh:data', id, Buffer.from(t, 'utf8').toString('binary'));
 
 function knownHostsCheck(host, port, hash) {
-  const kh = readJson('known_hosts.json', {}); const k = `${host}:${port}`;
+  const kh = readJson('known_hosts.json', {}, true); const k = `${host}:${port}`;
   if (!kh[k]) { kh[k] = hash; writeJson('known_hosts.json', kh); return true; }
   return kh[k] === hash;
 }
-ipcMain.handle('hosts:forget', (_e, host, port) => { const kh = readJson('known_hosts.json', {}); delete kh[`${host}:${port}`]; writeJson('known_hosts.json', kh); });
+ipcMain.handle('hosts:forget', (_e, host, port) => { try { const kh = readJson('known_hosts.json', {}); delete kh[`${host}:${port}`]; writeJson('known_hosts.json', kh); } catch {} });
 
 function connectSsh(tabId, cfg, resolve) {
   const client = new Client();
   const entry = { kind: 'ssh', client, stream: null, sftp: null, servers: [],
     write: b => entry.stream && entry.stream.write(b), resize: (c, r) => entry.stream && entry.stream.setWindow(r, c, 0, 0),
-    close: () => { entry.servers.forEach(s => s.close()); client.end(); } };
+    close: () => { entry.servers.forEach(s => s.close()); try { client.end(); } catch {} setTimeout(() => { try { client.destroy(); } catch {} }, 1500); } };
   conns.set(tabId, entry);
-  let done = false, hostMismatch = false;
+  let done = false, hostMismatch = false, khBroken = false;
   const fail = msg => { if (!done) { done = true; conns.delete(tabId); try { client.end(); } catch {} resolve({ ok: false, error: msg }); } };
 
   client.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => cfg.password || '')));
@@ -167,12 +190,12 @@ function connectSsh(tabId, cfg, resolve) {
     });
     client.sftp((err, sftp) => { if (!err) { entry.files = sftpFiles(sftp); send('sftp:ready', tabId); } });
   });
-  client.on('error', e => { if (!done) fail(hostMismatch ? 'HOST KEY CHANGED for this server (possible man-in-the-middle). If the server was reinstalled, right-click the session > Forget host key.' : e.message); else outText(tabId, `\r\n\x1b[31m[connection error: ${e.message}]\x1b[0m\r\n`); });
-  client.on('close', () => { entry.servers.forEach(s => s.close()); conns.delete(tabId); send('ssh:closed', tabId); });
+  client.on('error', e => { if (!done) fail(khBroken ? 'known_hosts.json could not be read, so the server identity cannot be verified. Delete that file in the MaroShell data folder to reset trust, then reconnect.' : hostMismatch ? 'HOST KEY CHANGED for this server (possible man-in-the-middle). If the server was reinstalled, right-click the session > Forget host key.' : e.message); else outText(tabId, `\r\n\x1b[31m[connection error: ${e.message}]\x1b[0m\r\n`); });
+  client.on('close', () => { entry.servers.forEach(s => s.close()); fail('Connection closed before it was established'); conns.delete(tabId); send('ssh:closed', tabId); });
 
   const opts = {
     host: cfg.host, port: Number(cfg.port) || 22, username: cfg.username, readyTimeout: 20000, keepaliveInterval: 15000, tryKeyboard: true,
-    hostHash: 'sha256', hostVerifier: h => { const ok = knownHostsCheck(cfg.host, opts.port, h); if (!ok) hostMismatch = true; return ok; }
+    hostHash: 'sha256', hostVerifier: h => { try { const ok = knownHostsCheck(cfg.host, opts.port, h); if (!ok) hostMismatch = true; return ok; } catch { khBroken = true; return false; } }
   };
   try {
     if (cfg.authType === 'key') { opts.privateKey = fs.readFileSync(cfg.keyPath); if (cfg.passphrase) opts.passphrase = cfg.passphrase; }
@@ -186,6 +209,7 @@ function startTunnel(entry, tabId, t) {
   const lport = Number(t.lport), rport = Number(t.rport);
   if (!lport || !rport || !t.rhost) return;
   const srv = net.createServer(sock => {
+    sock.on('error', () => {}); // a client reset before forwardOut returns must not crash the app
     entry.client.forwardOut('127.0.0.1', sock.remotePort || 0, t.rhost, rport, (err, ch) => {
       if (err) return sock.destroy();
       sock.pipe(ch).pipe(sock); ch.on('close', () => sock.destroy()); sock.on('close', () => ch.close());
@@ -207,14 +231,18 @@ function connectTelnet(tabId, cfg, resolve) {
   sock.on('timeout', () => { if (!done) { sock.destroy(); resolve({ ok: false, error: 'Connection timed out' }); } });
   sock.on('error', e => { if (!done) { done = true; conns.delete(tabId); resolve({ ok: false, error: e.message }); } });
   sock.on('close', () => { conns.delete(tabId); send('ssh:closed', tabId); });
-  sock.on('data', buf => { // strip telnet IAC negotiation, refuse every option
+  let carry = Buffer.alloc(0);
+  sock.on('data', chunk => { // strip telnet IAC negotiation, refuse every option
+    let buf = Buffer.concat([carry, chunk]); carry = Buffer.alloc(0);
     const out = [];
     for (let i = 0; i < buf.length; i++) {
-      if (buf[i] === 255 && i + 1 < buf.length) {
+      if (buf[i] === 255) {
+        if (i + 1 >= buf.length) { carry = buf.subarray(i); break; }
         const c = buf[i + 1];
+        if (c >= 250 && c <= 254 && c !== 250 && i + 2 >= buf.length) { carry = buf.subarray(i); break; }
         if (c === 255) { out.push(255); i++; }
         else if (c >= 251 && c <= 254) { sock.write(Buffer.from([255, c === 251 || c === 252 ? 254 : 252, buf[i + 2]])); i += 2; }
-        else if (c === 250) { while (i < buf.length && !(buf[i] === 255 && buf[i + 1] === 240)) i++; i++; }
+        else if (c === 250) { let j = i + 2; while (j < buf.length - 1 && !(buf[j] === 255 && buf[j + 1] === 240)) j++; if (j >= buf.length - 1) { carry = buf.subarray(i); break; } i = j + 1; }
         else i++;
       } else out.push(buf[i]);
     }
@@ -304,16 +332,19 @@ ipcMain.on('ssh:close', (_e, id) => { const c = conns.get(id); if (c) { c.close(
 const filesOf = id => { const c = conns.get(id); if (!c || !c.files) throw new Error('File browser not ready'); return c.files; };
 const wrap = fn => async (_e, ...a) => { try { return { ok: true, data: await fn(...a) }; } catch (e) { return { ok: false, error: e.message }; } };
 const p = (o, m, ...a) => new Promise((res, rej) => o[m](...a, (e, r) => e ? rej(e) : res(r)));
+const safeName = n => { n = String(n == null ? '' : n); if (!n || n === '.' || n === '..' || /[\\/:\0]/.test(n)) throw new Error('Refusing unsafe remote file name: ' + n); return n; };
+const inside = (root, p) => { const r = path.resolve(root), q = path.resolve(p); if (q !== r && !q.startsWith(r + path.sep)) throw new Error('Refusing to write outside the chosen folder'); return p; };
 const sortItems = items => items.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name));
 const posix = (a, b) => (a.endsWith('/') ? a : a + '/') + b;
 
 function sftpFiles(sftp) {
-  const fastGet = (r, l) => new Promise((res, rej) => sftp.fastGet(r, l, e => e ? rej(e) : res()));
+  const fastGet = (r, l) => new Promise((res, rej) => sftp.fastGet(r, l, e => { if (e) { try { fs.unlinkSync(l); } catch {} rej(e); } else res(); }));
   const fastPut = (l, r) => new Promise((res, rej) => sftp.fastPut(l, r, e => e ? rej(e) : res()));
+  const isDirEntry = async (dir, i) => { if (i.attrs.isDirectory()) return true; if (!String(i.longname || '').startsWith('l')) return false; try { return (await p(sftp, 'stat', dir + '/' + i.filename)).isDirectory(); } catch { return false; } };
   const down = async (remote, local, isDir) => {
     if (!isDir) return fastGet(remote, local);
     fs.mkdirSync(local, { recursive: true });
-    for (const i of await p(sftp, 'readdir', remote)) await down(remote + '/' + i.filename, path.join(local, i.filename), i.attrs.isDirectory());
+    for (const i of await p(sftp, 'readdir', remote)) await down(remote + '/' + i.filename, inside(local, path.join(local, safeName(i.filename))), await isDirEntry(remote, i));
   };
   const up = async (local, remote) => {
     if (fs.statSync(local).isDirectory()) { try { await p(sftp, 'mkdir', remote); } catch {} for (const n of fs.readdirSync(local)) await up(path.join(local, n), remote + '/' + n); }
@@ -327,10 +358,11 @@ function sftpFiles(sftp) {
     async list(dir) {
       const real = await p(sftp, 'realpath', dir || '.');
       const list = await p(sftp, 'readdir', real);
-      return { path: real, items: sortItems(list.map(i => ({ name: i.filename, dir: i.attrs.isDirectory(), size: i.attrs.size, mtime: i.attrs.mtime * 1000 }))) };
+      const dirs = await Promise.all(list.map(i => isDirEntry(real, i)));
+      return { path: real, items: sortItems(list.map((i, n) => ({ name: i.filename, dir: dirs[n], size: i.attrs.size, mtime: i.attrs.mtime * 1000 }))) };
     },
     mkdir: d => p(sftp, 'mkdir', d), rename: (a, b) => p(sftp, 'rename', a, b), del: rm,
-    async download(items, localDir) { for (const it of items) await down(it.path, path.join(localDir, it.name), it.dir); },
+    async download(items, localDir) { for (const it of items) await down(it.path, inside(localDir, path.join(localDir, safeName(it.name))), it.dir); },
     async upload(remoteDir, locals) { for (const l of locals) await up(l, posix(remoteDir, path.basename(l))); }
   };
 }
@@ -347,7 +379,7 @@ function ftpFiles(client) {
     mkdir: d => q(() => client.send('MKD ' + d)),
     rename: (a, b) => q(() => client.rename(a, b)),
     del: (f, isDir) => q(() => isDir ? client.removeDir(f) : client.remove(f)),
-    download: (items, localDir) => q(async () => { for (const it of items) { const l = path.join(localDir, it.name); it.dir ? await client.downloadToDir(l, it.path) : await client.downloadTo(l, it.path); } }),
+    download: (items, localDir) => q(async () => { for (const it of items) { const l = inside(localDir, path.join(localDir, safeName(it.name))); it.dir ? await client.downloadToDir(l, it.path) : await client.downloadTo(l, it.path); } }),
     upload: (remoteDir, locals) => q(async () => { for (const l of locals) { const r = posix(remoteDir, path.basename(l)); fs.statSync(l).isDirectory() ? await client.uploadFromDir(l, r) : await client.uploadFrom(l, r); } })
   };
 }
@@ -389,16 +421,16 @@ function s3Files(s3, fixedBucket) {
     async del(p0, isDir) {
       const { bucket, key } = split(p0); if (!key) throw new Error('Deleting a whole bucket is not supported');
       const keys = isDir ? (await listAll(bucket, pre(key))).files.map(o => o.Key) : [key];
-      for (let i = 0; i < keys.length; i += 1000) await s3.send(new S.DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys.slice(i, i + 1000).map(Key => ({ Key })), Quiet: true } }));
+      for (let i = 0; i < keys.length; i += 1000) { const r = await s3.send(new S.DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys.slice(i, i + 1000).map(Key => ({ Key })), Quiet: true } })); if (r && r.Errors && r.Errors.length) throw new Error(r.Errors.length + ' object(s) could not be deleted: ' + (r.Errors[0].Message || r.Errors[0].Code)); }
       if (isDir && !keys.includes(pre(key))) await s3.send(new S.DeleteObjectCommand({ Bucket: bucket, Key: pre(key) })).catch(() => {});
     },
     async download(items, localDir) {
       const get = async (bucket, k, dest) => { fs.mkdirSync(path.dirname(dest), { recursive: true }); const r = await s3.send(new S.GetObjectCommand({ Bucket: bucket, Key: k })); await pipeline(r.Body, fs.createWriteStream(dest)); };
       for (const it of items) {
         const { bucket, key } = split(it.path);
-        if (!it.dir) { await get(bucket, key, path.join(localDir, it.name)); continue; }
+        if (!it.dir) { await get(bucket, key, inside(localDir, path.join(localDir, safeName(it.name)))); continue; }
         const prefix = pre(key);
-        for (const o of (await listAll(bucket, prefix)).files) if (!o.Key.endsWith('/')) await get(bucket, o.Key, path.join(localDir, it.name, ...o.Key.slice(prefix.length).split('/')));
+        for (const o of (await listAll(bucket, prefix)).files) if (!o.Key.endsWith('/')) { const segs = o.Key.slice(prefix.length).split('/'); segs.forEach(safeName); await get(bucket, o.Key, inside(localDir, path.join(localDir, safeName(it.name), ...segs))); }
       }
     },
     async upload(remoteDir, locals) {

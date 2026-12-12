@@ -18,7 +18,7 @@
 
 ### Shortcuts
 
-`Ctrl+N` new session · `Ctrl+T` local shell · `Ctrl+Shift+D` split right · `Ctrl+Shift+E` split down · `Ctrl+W` close pane · `Ctrl+Tab` next tab · `Ctrl+Shift+F` find · `Ctrl +/-` font size
+`Ctrl+N` new session · `Ctrl+T` local shell (inside a terminal use `Ctrl+Shift+N` / `Ctrl+Shift+T` / `Ctrl+Shift+W`, plain Ctrl+N/T/W go to the remote program) · `Ctrl+Shift+D` split right · `Ctrl+Shift+E` split down · `Ctrl+W` close pane (outside a terminal) · `Ctrl+Tab` next tab · `Ctrl+Shift+F` find · `Ctrl +/-` font size
 
 ## Install
 

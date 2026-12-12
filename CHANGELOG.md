@@ -1,0 +1,31 @@
+# Changelog
+
+## 1.1.0
+Security and reliability release. Found by an end-to-end test pass plus a code review; each fix has a regression test.
+
+**Security**
+- Links printed by a remote server can no longer open a window that inherits the app's privileged bridge; http(s) links open in your default browser.
+- File downloads (SFTP, FTP, S3) refuse remote names such as `..`, `a\b` or S3 keys containing `../`, so a hostile server cannot write outside the folder you chose.
+- Imported session files are whitelisted: they can no longer carry a custom program to run.
+- An unreadable `known_hosts.json` now fails closed instead of silently trusting every server.
+
+**Data safety**
+- A corrupt or temporarily locked `sessions.json` is never overwritten with an empty list; a damaged file is kept as `sessions.json.corrupt-<time>`.
+- A saved password that cannot be decrypted is no longer erased when you edit and save the session.
+- Session IDs are UUIDs (no collisions on large imports). Import/export/save errors are shown instead of failing silently.
+
+**Fixes**
+- A tunnel client reset could crash the app.
+- Closing a tab while connecting no longer leaves the connection hanging; closing is immediate on a dead network.
+- One session with an invalid port no longer stops all connectivity dots.
+- SFTP: symlinked folders open as folders; a failed download no longer leaves a truncated file.
+- S3: recursive delete reports objects it could not delete.
+- Telnet negotiation split across packets no longer leaks control bytes.
+- Sidebar no longer breaks for folders named `constructor` or `__proto__`; "Delete folder" deletes the whole folder even while a search filter is active.
+- **Keyboard change:** inside a terminal, plain Ctrl+N / Ctrl+T / Ctrl+W now go to the remote program (readline, vim, tmux). Use Ctrl+Shift+N / Ctrl+Shift+T / Ctrl+Shift+W for new session, local terminal and close tab. Outside a terminal the old shortcuts still work.
+
+## 1.0.2
+In-app update notice; automatic release pipeline.
+
+## 1.0.1
+Consistent MaroShell branding; version shown in the status bar.
