@@ -113,7 +113,7 @@ function refreshDlg() {
   document.querySelectorAll('#typeBar button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
   show('row_host', !['local', 'wsl', 's3'].includes(t));
   show('g_wsl', t === 'wsl'); show('g_s3', t === 's3'); show('l_ftps', t === 'ftp');
-  show('g_ssh', t === 'ssh'); show('g_auth', t === 'ssh');
+  show('g_mon', t === 'vnc'); show('g_ssh', t === 'ssh'); show('g_auth', t === 'ssh');
   show('l_user', ['ssh', 'rdp', 'ftp', 'mosh', 's3'].includes(t));
   show('l_pass', ['rdp', 'vnc', 'ftp', 's3'].includes(t) || (t === 'ssh' && a === 'password'));
   show('l_key', t === 'ssh' && a === 'key');
@@ -130,7 +130,7 @@ function openDlg(s) {
   $('f_user').value = s?.username || ''; $('f_auth').value = s?.authType || 'password';
   $('f_pass').value = s?.password || ''; $('f_key').value = s?.keyPath || ''; $('f_phrase').value = s?.passphrase || ''; $('f_cmd').value = s?.startup || '';
   $('f_tun').value = (s?.tunnels || []).map(t => `${t.lport}:${t.rhost}:${t.rport}`).join('\n');
-  $('f_distro').value = s?.distro || ''; $('f_bucket').value = s?.bucket || ''; $('f_region').value = s?.region || ''; $('f_endpoint').value = s?.endpoint || ''; $('f_ftps').value = s?.ftps ? '1' : '';
+  $('f_montype').value = s?.monType || ''; $('f_monuser').value = s?.monUser || ''; $('f_monpass').value = s?.monPass || ''; $('f_monport').value = s?.monPort || ''; $('f_distro').value = s?.distro || ''; $('f_bucket').value = s?.bucket || ''; $('f_region').value = s?.region || ''; $('f_endpoint').value = s?.endpoint || ''; $('f_ftps').value = s?.ftps ? '1' : '';
   dlgType = s?.type || 'ssh'; $('f_port').value = s?.port || DEFPORT[dlgType] || 22; refreshDlg(); if (dlgType === 'serial') setType('serial');
   $('modal').classList.remove('hidden'); $('f_host').focus();
 }
@@ -139,6 +139,7 @@ function readDlg() {
   const host = $('f_host').value.trim();
   return { id: editing?.id, type: dlgType, folder: $('f_folder').value.trim(), name: $('f_name').value.trim() || (dlgType === 'local' ? 'Local shell' : dlgType === 's3' ? 'S3 ' + ($('f_bucket').value.trim() || 'buckets') : dlgType === 'wsl' ? 'WSL ' + ($('f_distro').value.trim() || 'default') : host), distro: $('f_distro').value.trim(), bucket: $('f_bucket').value.trim(), region: $('f_region').value.trim(), endpoint: $('f_endpoint').value.trim(), ftps: !!$('f_ftps').value,
     host, port: Number($('f_port').value) || DEFPORT[dlgType] || 22, username: $('f_user').value.trim(), authType: $('f_auth').value,
+    monType: dlgType === 'vnc' ? $('f_montype').value : '', monUser: $('f_monuser').value.trim(), monPass: $('f_monpass').value, monPort: Number($('f_monport').value) || undefined,
     password: $('f_pass').value, keyPath: $('f_key').value, passphrase: $('f_phrase').value, startup: $('f_cmd').value, tunnels };
 }
 const valid = s => NOHOST.includes(s.type) || s.host;
@@ -243,7 +244,7 @@ async function connect(cfg, splitDir) {
     : type === 'rdp' ? '<div class="rdp"><div class="rdpmsg"></div></div>'
     : FILEONLY.includes(type) ? panel('full')
     : panel(type === 'ssh' && !parent ? '' : 'collapsed') + '<div class="term"></div>';
-  const monHtml = type === 'ssh' ? '<div class="mon hidden"></div>' : '';
+  const monHtml = ['ssh', 'rdp', 'vnc'].includes(type) ? '<div class="mon hidden"></div>' : '';
   el.innerHTML = `<div class="lhead"><span class="dot"></span><span class="lt"></span><span class="lx" title="Close pane">✕</span></div><div class="lbody">${body}</div>${monHtml}`;
   el.querySelector('.lt').textContent = `${(type).toUpperCase()} · ${cfg.name || cfg.host}`;
   if (parent) placeSplit(parent.el, el, splitDir); else ws.pane.appendChild(el);
@@ -255,6 +256,7 @@ async function connect(cfg, splitDir) {
   el.querySelector('.lhead').oncontextmenu = e => { e.preventDefault(); menu(e, [['Reconnect', () => reconnect(t)], ['Close pane', () => closeLeaf(t)]]); };
   activateWs(ws); setFocus(t); refreshTab(ws);
 
+  if ((type === 'vnc' || type === 'rdp') && monitorOn) api.mon.start(id, cfg);
   if (type === 'vnc') return connectVnc(t);
   if (type === 'rdp') return connectRdp(t);
   if (FILEONLY.includes(type)) return connectFiles(t);
@@ -384,6 +386,7 @@ function reconnect(t) {
 }
 function closeLeaf(t, keepWs) {
   if (!tabs.has(t.id)) return;
+  if (t.cfg.type === 'rdp' || t.cfg.type === 'vnc') api.mon.stop(t.id);
   api.ssh.close(t.id); if (t.cfg.type === 'rdp') { api.rdp.close(t.id); delete lastRdpSig[t.id]; } try { t.term?.dispose(); } catch {} const r = t.rfb; t.rfb = null; try { r?.disconnect(); } catch {}
   tabs.delete(t.id); t.ws.leaves.delete(t); detachLeafEl(t.el);
   const ws = t.ws;
@@ -406,6 +409,7 @@ const fmtRate = v => (v >= 100 ? v.toFixed(0) : v.toFixed(2)) + ' Mb/s';
 function monItem(cls, label, title) { const d = document.createElement('span'); d.className = 'mi ' + cls; if (title) d.title = title; const l = document.createElement('span'); l.className = 'ml'; l.textContent = label; d.appendChild(l); return d; }
 function renderMon(t, m) {
   const bar = t.monEl; if (!bar) return;
+  if (m.error) { bar.textContent = '⚠ ' + m.error; bar.classList.remove('hidden'); bar.classList.add('na'); return; }
   if (m.unsupported) { bar.textContent = 'Monitoring supports Linux and Windows servers'; bar.classList.remove('hidden'); bar.classList.add('na'); return; }
   bar.classList.remove('na');
   if (m.cpu != null) { t.monHist.push(m.cpu); if (t.monHist.length > 40) t.monHist.shift(); }
@@ -425,7 +429,7 @@ function renderMon(t, m) {
 api.mon.onData((id, m) => { const t = tabs.get(id); if (t && monitorOn) renderMon(t, m); });
 function setMonitor(on) {
   monitorOn = on; localStorage.setItem('monitor', on ? '1' : '0'); $('btnMon').classList.toggle('on', on);
-  for (const t of tabs.values()) { if (t.cfg.type !== 'ssh' || !t.monEl) continue; if (!on) t.monEl.classList.add('hidden'); if (t.live) api.mon.set(t.id, on); }
+  for (const t of tabs.values()) { if (!t.monEl) continue; if (!on) t.monEl.classList.add('hidden'); if (t.cfg.type === 'ssh') { if (t.live) api.mon.set(t.id, on); } else if (on) api.mon.start(t.id, t.cfg); else api.mon.stop(t.id); }
   setTimeout(() => { for (const t of tabs.values()) try { t.fit?.fit(); } catch {} }, 60);
   setStatus(on ? 'Remote monitoring on' : 'Remote monitoring off');
 }

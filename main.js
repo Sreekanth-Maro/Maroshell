@@ -79,8 +79,8 @@ const writeJson = (f, v) => {
   fs.mkdirSync(app.getPath('userData'), { recursive: true });
   const tmp = userFile(f) + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(v, null, 2)); fs.renameSync(tmp, userFile(f)); // atomic: never corrupt saved sessions
 };
-const open = async s => ({ ...s, password: await dec(s.password), passphrase: await dec(s.passphrase) });
-const seal = async s => ({ ...s, password: await enc(s.password), passphrase: await enc(s.passphrase) });
+const open = async s => ({ ...s, password: await dec(s.password), passphrase: await dec(s.passphrase), monPass: await dec(s.monPass) });
+const seal = async s => ({ ...s, password: await enc(s.password), passphrase: await enc(s.passphrase), monPass: await enc(s.monPass) });
 const newId = () => crypto.randomUUID();
 
 ipcMain.handle('sessions:list', async () => { try { return await Promise.all(readJson('sessions.json', []).map(open)); } catch { return []; } });
@@ -89,7 +89,7 @@ ipcMain.handle('sessions:save', async (_e, s) => {
   const sealed = await seal(s);
   const list = readJson('sessions.json', []); // read after the await so concurrent saves can't clobber each other
   const i = list.findIndex(x => x.id === s.id);
-  if (i >= 0) for (const f of ['password', 'passphrase']) if (!s[f] && await undecryptable(list[i][f])) sealed[f] = list[i][f]; // never overwrite a secret we merely failed to decrypt
+  if (i >= 0) for (const f of ['password', 'passphrase', 'monPass']) if (!s[f] && await undecryptable(list[i][f])) sealed[f] = list[i][f]; // never overwrite a secret we merely failed to decrypt
   if (i >= 0) list[i] = sealed; else list.push(sealed);
   writeJson('sessions.json', list); return s.id;
 });
@@ -109,7 +109,7 @@ ipcMain.handle('sessions:import', async () => {
   if (!Array.isArray(incoming)) return { error: 'Not a valid sessions file' };
   let n = 0;
   const add = [];
-  const FIELDS = ['type', 'name', 'folder', 'host', 'port', 'username', 'authType', 'password', 'keyPath', 'passphrase', 'startup', 'tunnels', 'distro', 'bucket', 'region', 'endpoint', 'ftps'];
+  const FIELDS = ['type', 'name', 'folder', 'host', 'port', 'username', 'authType', 'password', 'keyPath', 'passphrase', 'startup', 'tunnels', 'distro', 'bucket', 'region', 'endpoint', 'ftps', 'monType', 'monUser', 'monPass', 'monPort'];
   for (const raw of incoming) {
     if (!raw || typeof raw !== 'object' || (!raw.host && !['local', 'wsl'].includes(raw.type))) continue;
     const s = {}; for (const k of FIELDS) if (raw[k] !== undefined) s[k] = raw[k]; // whitelist: an imported file can never carry e.g. a custom "shell" to execute
@@ -197,10 +197,11 @@ const WIN_PS = [
 const WIN_CMD = 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + Buffer.from(WIN_PS, 'utf16le').toString('base64');
 function parseMon(out, st) {
   if (/UNSUPPORTED/.test(out)) return { unsupported: true };
-  const r = { disks: [] }; const mem = {}; const now = Date.now(); let seen = 0;
+  const r = { disks: [] }; const mem = {}; const now = Date.now(); let seen = 0, err = null;
   for (const line of out.split('\n')) {
     const k = line[0], v = line.slice(2).trim(); if (line[1] !== ':') continue; seen++;
-    if (k === 'H') r.host = v;
+    if (k === 'E') err = v;
+    else if (k === 'H') r.host = v;
     else if (k === 'U') r.uptime = Number(v) || 0;
     else if (k === 'P') r.cpu = Math.max(0, Math.min(100, Number(v) || 0)); // Windows reports CPU % directly
     else if (k === 'C') { const n = v.split(/\s+/).map(Number); const idle = (n[3] || 0) + (n[4] || 0), total = n.reduce((x, y) => x + (y || 0), 0);
@@ -213,6 +214,7 @@ function parseMon(out, st) {
     else if (k === 'S') { const [user, n] = v.split(/\s+/); r.user = user; r.sessions = Number(n) || 0; }
     else if (k === 'D') { const [mnt, pct, used, total, dev] = v.split(/\s+/); if (dev && r.disks.some(x => x.dev === dev)) continue; r.disks.push({ dev, mnt, pct: parseInt(pct, 10) || 0, used: Number(used) * 1024, total: Number(total) * 1024 }); }
   }
+  if (err) return { error: err };
   if (!seen) return null; // nothing recognisable (error output, restricted shell): show nothing rather than an empty bar
   if (mem.MemTotal) { const avail = mem.MemAvailable != null ? mem.MemAvailable : (mem.MemFree || 0) + (mem.Buffers || 0) + (mem.Cached || 0); r.memTotal = mem.MemTotal; r.memUsed = Math.max(0, mem.MemTotal - avail); }
   return r;
@@ -246,6 +248,74 @@ function startMonitor(entry, tabId) {
 }
 function stopMonitor(entry) { if (entry.mon) { clearInterval(entry.mon); entry.mon = null; } }
 ipcMain.on('mon:set', (_e, id, on) => { const c = conns.get(id); if (c && c.kind === 'ssh') on ? startMonitor(c, id) : stopMonitor(c); });
+
+// ---------- monitoring for RDP / VNC leaves: no SSH shell to piggy-back on, so read the host via WMI (Windows) or a separate SSH login ----------
+const WINMON_PS = [
+  "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'",
+  "$h=[Console]::In.ReadLine();$u=[Console]::In.ReadLine();$p=[Console]::In.ReadLine()",
+  "function Msg($e){$m=($e.Exception.Message -replace '\\s+',' ').Trim();if($m -match 'TrustedHosts'){'host is not in the local WinRM TrustedHosts list'}elseif($m -match 'RPC server'){'RPC/DCOM unreachable (firewall or host offline)'}elseif($m -match 'denied|logon failure|user name or password'){'access denied (wrong password or not an administrator)'}else{$m.Substring(0,[Math]::Min(160,$m.Length))}}",
+  "$cred=$null;if($u){$cred=New-Object System.Management.Automation.PSCredential($u,(ConvertTo-SecureString $p -AsPlainText -Force))}",
+  "$errs=@();$s=$null",
+  "foreach($proto in 'Wsman','Dcom'){try{$o=New-CimSessionOption -Protocol $proto;$a=@{ComputerName=$h;SessionOption=$o;OperationTimeoutSec=20};if($cred){$a.Credential=$cred};$s=New-CimSession @a;$null=Get-CimInstance -CimSession $s Win32_OperatingSystem;break}catch{$errs+=($proto+': '+(Msg $_));$s=$null}}",
+  "if(-not $s){'E:'+(($errs -join ' | ')+' (the remote host must allow WMI/WinRM and the account needs admin rights)');'END';exit}",
+  "while($true){try{",
+  "$os=Get-CimInstance -CimSession $s Win32_OperatingSystem",
+  "'H:'+$os.CSName",
+  "'U:'+[int]($os.LocalDateTime-$os.LastBootUpTime).TotalSeconds",
+  "'P:'+[int](Get-CimInstance -CimSession $s Win32_Processor|Measure-Object -Property LoadPercentage -Average).Average",
+  "'M:MemTotal: '+$os.TotalVisibleMemorySize",
+  "'M:MemAvailable: '+$os.FreePhysicalMemory",
+  "$r=0;$t=0;foreach($n in (Get-CimInstance -CimSession $s Win32_PerfRawData_Tcpip_NetworkInterface|Where-Object{$_.Name -notmatch 'isatap|Loopback|Teredo|Pseudo|6to4'})){$r+=[double]$n.BytesReceivedPersec;$t+=[double]$n.BytesSentPersec}",
+  "'N:'+$r+' '+$t",
+  "$c=@(Get-CimInstance -CimSession $s Win32_LogonSession -Filter 'LogonType=2 OR LogonType=10').Count",
+  "'S:'+$(if($u){$u}else{$env:USERNAME})+' '+$c",
+  "foreach($d in Get-CimInstance -CimSession $s Win32_LogicalDisk -Filter 'DriveType=3'){if($d.Size){$id=$d.DeviceID.TrimEnd(':');'D:'+$id+' '+[int](100*($d.Size-$d.FreeSpace)/$d.Size)+'% '+[long](($d.Size-$d.FreeSpace)/1KB)+' '+[long]($d.Size/1KB)+' '+$id}}",
+  "}catch{'E:'+(Msg $_)};'END';Start-Sleep -Seconds 5}"
+].join('\n');
+const WINMON_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(WINMON_PS, 'utf16le').toString('base64')];
+const extMons = new Map(); // leaf id -> { child | client+entry }
+function stopExt(id) {
+  const m = extMons.get(id); if (!m) return; extMons.delete(id);
+  try { m.child && m.child.kill(); } catch {} try { m.entry && stopMonitor(m.entry); } catch {} try { m.client && m.client.end(); } catch {}
+}
+function startWinMon(id, host, user, pass) {
+  const child = spawn('powershell.exe', WINMON_ARGS, { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  extMons.set(id, { child }); const st = { cpu: null, net: null }; let buf = '', block = [];
+  child.on('error', e => send('mon:data', id, { error: 'Could not start PowerShell: ' + e.message }));
+  child.stdin.on('error', () => {});
+  child.stdin.write([host, user || '', pass || ''].join('\n') + '\n'); // credentials go over stdin, never on the command line
+  child.stdout.on('data', d => {
+    buf += d.toString('utf8'); let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).replace(/\r$/, ''); buf = buf.slice(i + 1);
+      if (line === 'END') { const r = parseMon(block.join('\n'), st); block = []; if (r) send('mon:data', id, r); } else if (block.length < 200) block.push(line);
+    }
+  });
+  child.on('exit', () => { if (extMons.get(id) && extMons.get(id).child === child) extMons.delete(id); });
+}
+function startSshMon(id, host, port, user, pass) {
+  const client = new Client(); const entry = { client, mon: null }; extMons.set(id, { client, entry });
+  client.on('ready', () => startMonitor(entry, id));
+  client.on('error', e => send('mon:data', id, { error: 'SSH monitor login failed: ' + e.message }));
+  client.on('close', () => stopMonitor(entry));
+  client.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => pass || '')));
+  try {
+    client.connect({ host, port: Number(port) || 22, username: user, password: pass, readyTimeout: 15000, tryKeyboard: true, hostHash: 'sha256',
+      hostVerifier: h => { try { return knownHostsCheck(host, Number(port) || 22, h); } catch { return false; } } });
+  } catch (e) { send('mon:data', id, { error: 'SSH monitor: ' + e.message }); }
+}
+ipcMain.on('mon:stop', (_e, id) => stopExt(id));
+ipcMain.on('mon:start', (_e, id, cfg) => {
+  stopExt(id); cfg = cfg || {}; const host = String(cfg.host || '');
+  if (!/^[\w.\-:]+$/.test(host)) return;
+  if (cfg.type === 'rdp') startWinMon(id, host, cfg.username, cfg.password);
+  else if (cfg.type === 'vnc') {
+    if (cfg.monType === 'windows') startWinMon(id, host, cfg.monUser, cfg.monPass);
+    else if (cfg.monType === 'ssh') startSshMon(id, host, cfg.monPort, cfg.monUser, cfg.monPass);
+    else send('mon:data', id, { error: 'To monitor this VNC host, edit the session and choose how to read it under "Monitoring" (Windows host or SSH).' });
+  }
+});
+app.on('before-quit', () => { for (const id of [...extMons.keys()]) stopExt(id); });
 
 function connectSsh(tabId, cfg, resolve) {
   const client = new Client();

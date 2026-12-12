@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+**Monitoring bar for RDP and VNC sessions.** RDP and VNC protocols cannot report CPU/RAM, so MaroShell reads the host separately and shows the same bar (host, CPU, RAM, network, uptime, logons, drives):
+- **RDP:** reads the Windows host over WMI/WinRM using the RDP username and password you already saved (or your current Windows sign-in if left blank). Nothing extra to configure when the account is an administrator.
+- **VNC:** new **Monitoring** section in the session settings: choose *Windows host (WMI)* or *Linux / Windows via SSH* and give the monitoring account. The password is saved encrypted like the others.
+- Errors are explained in the bar (for example "host is not in the local WinRM TrustedHosts list", "RPC/DCOM unreachable", "access denied"), and credentials are passed to PowerShell over stdin, never on a command line.
+- The bar sits under the remote desktop and the Monitor button turns all bars on or off.
+
 ## 1.2.1
 **Remote monitoring now works on Windows servers too.** MaroShell detects the server type on connect: Linux is read from `/proc`, Windows (OpenSSH for Windows) is read with a short read-only PowerShell command, so the same bar shows host name, CPU %, RAM, network up/down, uptime, logged-on user (xN sessions) and every fixed drive (C:, D:, E: ...). Windows hosts are sampled about every 5 seconds because PowerShell is heavier. Other systems show a short "supports Linux and Windows" note.
 
