@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.1.2
+Maintenance release with no functional changes. Published to test the one-click update from 2.1.1.
+
 ## 2.1.1
 **Session logging and one-click updates.**
 - **Session logging:** a new **Log** toolbar button (also in the tab and pane right-click menus) saves the active terminal to a plain-text file with a timestamp on every line, colour codes removed. Tick *Log all output of this session to a file* in a session's settings to log it from the moment it connects. Files go to `Documents\MaroShell Logs` (right-click menu: *Open log folder*). Logging keeps going across auto-reconnects and stops when you close the tab. Anything the terminal shows is logged, including command output, but not passwords you type (they are not echoed).

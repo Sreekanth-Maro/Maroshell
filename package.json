@@ -1,6 +1,6 @@
 {
   "name": "maroshell",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "MaroShell - SSH, SFTP, VNC, RDP and WSL terminal client for Windows",
   "main": "main.js",
   "author": "MaroConnect",
