@@ -6,7 +6,7 @@
   "author": "MaroConnect",
   "scripts": {
     "start": "electron .",
-    "dist": "node tools/build-rdphost.js && electron-builder --win nsis",
+    "dist": "node tools/build-rdphost.js && electron-builder --win nsis --publish never",
     "icon": "electron tools/makeicon.js",
     "build:rdp": "node tools/build-rdphost.js"
   },
@@ -40,7 +40,7 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico",
-      "artifactName": "Maroshell-Setup-${version}.exe"
+      "artifactName": "MaroShell-Setup-${version}.exe"
     },
     "directories": {
       "output": "dist"
