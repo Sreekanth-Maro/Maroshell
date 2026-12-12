@@ -79,8 +79,8 @@ const writeJson = (f, v) => {
   fs.mkdirSync(app.getPath('userData'), { recursive: true });
   const tmp = userFile(f) + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(v, null, 2)); fs.renameSync(tmp, userFile(f)); // atomic: never corrupt saved sessions
 };
-const open = async s => ({ ...s, password: await dec(s.password), passphrase: await dec(s.passphrase), monPass: await dec(s.monPass) });
-const seal = async s => ({ ...s, password: await enc(s.password), passphrase: await enc(s.passphrase), monPass: await enc(s.monPass) });
+const open = async s => ({ ...s, password: await dec(s.password), passphrase: await dec(s.passphrase) });
+const seal = async s => ({ ...s, password: await enc(s.password), passphrase: await enc(s.passphrase) });
 const newId = () => crypto.randomUUID();
 
 ipcMain.handle('sessions:list', async () => { try { return await Promise.all(readJson('sessions.json', []).map(open)); } catch { return []; } });
@@ -89,7 +89,7 @@ ipcMain.handle('sessions:save', async (_e, s) => {
   const sealed = await seal(s);
   const list = readJson('sessions.json', []); // read after the await so concurrent saves can't clobber each other
   const i = list.findIndex(x => x.id === s.id);
-  if (i >= 0) for (const f of ['password', 'passphrase', 'monPass']) if (!s[f] && await undecryptable(list[i][f])) sealed[f] = list[i][f]; // never overwrite a secret we merely failed to decrypt
+  if (i >= 0) for (const f of ['password', 'passphrase']) if (!s[f] && await undecryptable(list[i][f])) sealed[f] = list[i][f]; // never overwrite a secret we merely failed to decrypt
   if (i >= 0) list[i] = sealed; else list.push(sealed);
   writeJson('sessions.json', list); return s.id;
 });
@@ -109,7 +109,7 @@ ipcMain.handle('sessions:import', async () => {
   if (!Array.isArray(incoming)) return { error: 'Not a valid sessions file' };
   let n = 0;
   const add = [];
-  const FIELDS = ['type', 'name', 'folder', 'host', 'port', 'username', 'authType', 'password', 'keyPath', 'passphrase', 'startup', 'tunnels', 'distro', 'bucket', 'region', 'endpoint', 'ftps', 'monType', 'monUser', 'monPass', 'monPort'];
+  const FIELDS = ['type', 'name', 'folder', 'host', 'port', 'username', 'authType', 'password', 'keyPath', 'passphrase', 'startup', 'tunnels', 'distro', 'bucket', 'region', 'endpoint', 'ftps'];
   for (const raw of incoming) {
     if (!raw || typeof raw !== 'object' || (!raw.host && !['local', 'wsl'].includes(raw.type))) continue;
     const s = {}; for (const k of FIELDS) if (raw[k] !== undefined) s[k] = raw[k]; // whitelist: an imported file can never carry e.g. a custom "shell" to execute
@@ -249,7 +249,7 @@ function startMonitor(entry, tabId) {
 function stopMonitor(entry) { if (entry.mon) { clearInterval(entry.mon); entry.mon = null; } }
 ipcMain.on('mon:set', (_e, id, on) => { const c = conns.get(id); if (c && c.kind === 'ssh') on ? startMonitor(c, id) : stopMonitor(c); });
 
-// ---------- monitoring for RDP / VNC leaves: no SSH shell to piggy-back on, so read the host via WMI (Windows) or a separate SSH login ----------
+// ---------- monitoring for RDP leaves: no SSH shell to piggy-back on, so read the Windows host via WMI/WinRM with the saved RDP account ----------
 const WINMON_PS = [
   "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'",
   "$h=[Console]::In.ReadLine();$u=[Console]::In.ReadLine();$p=[Console]::In.ReadLine()",
@@ -293,27 +293,11 @@ function startWinMon(id, host, user, pass) {
   });
   child.on('exit', () => { if (extMons.get(id) && extMons.get(id).child === child) extMons.delete(id); });
 }
-function startSshMon(id, host, port, user, pass) {
-  const client = new Client(); const entry = { client, mon: null }; extMons.set(id, { client, entry });
-  client.on('ready', () => startMonitor(entry, id));
-  client.on('error', e => send('mon:data', id, { error: 'SSH monitor login failed: ' + e.message }));
-  client.on('close', () => stopMonitor(entry));
-  client.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => pass || '')));
-  try {
-    client.connect({ host, port: Number(port) || 22, username: user, password: pass, readyTimeout: 15000, tryKeyboard: true, hostHash: 'sha256',
-      hostVerifier: h => { try { return knownHostsCheck(host, Number(port) || 22, h); } catch { return false; } } });
-  } catch (e) { send('mon:data', id, { error: 'SSH monitor: ' + e.message }); }
-}
 ipcMain.on('mon:stop', (_e, id) => stopExt(id));
 ipcMain.on('mon:start', (_e, id, cfg) => {
   stopExt(id); cfg = cfg || {}; const host = String(cfg.host || '');
   if (!/^[\w.\-:]+$/.test(host)) return;
   if (cfg.type === 'rdp') startWinMon(id, host, cfg.username, cfg.password);
-  else if (cfg.type === 'vnc') {
-    if (cfg.monType === 'windows') startWinMon(id, host, cfg.monUser, cfg.monPass);
-    else if (cfg.monType === 'ssh') startSshMon(id, host, cfg.monPort, cfg.monUser, cfg.monPass);
-    else send('mon:data', id, { error: 'To monitor this VNC host, edit the session and choose how to read it under "Monitoring" (Windows host or SSH).' });
-  }
 });
 app.on('before-quit', () => { for (const id of [...extMons.keys()]) stopExt(id); });
 

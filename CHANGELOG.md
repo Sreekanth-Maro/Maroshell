@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.1
+Monitoring is now offered for **SSH and RDP sessions only**. The VNC monitoring option and its settings section were removed (VNC sessions have no bar). RDP monitoring is unchanged.
+
 ## 1.3.0
 **Monitoring bar for RDP and VNC sessions.** RDP and VNC protocols cannot report CPU/RAM, so MaroShell reads the host separately and shows the same bar (host, CPU, RAM, network, uptime, logons, drives):
 - **RDP:** reads the Windows host over WMI/WinRM using the RDP username and password you already saved (or your current Windows sign-in if left blank). Nothing extra to configure when the account is an administrator.

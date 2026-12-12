@@ -10,7 +10,7 @@
 |---|---|
 | **Sessions** | Saved sessions in folders, quick-connect filter, duplicate / import / export, **passwords and key passphrases saved encrypted**, live online/offline dot on every session |
 | **SSH** | Password, private key (+ passphrase) or OpenSSH agent login · keep-alive · startup command · local port forwarding · host-key verification (trust on first use, changed keys refused) |
-| **Remote monitoring** | Live bar under every SSH terminal: host name, CPU % + graph, RAM, network up/down, uptime, user, disk usage per mount (Linux and Windows servers, read-only, nothing installed on the server; Windows shows every drive C:, D:, E: ...). Also for **RDP** (via WMI/WinRM with the saved RDP account) and **VNC** (via WMI or SSH with a monitoring account set in the session). Toggle with the **Monitor** button |
+| **Remote monitoring** | Live bar under every SSH terminal: host name, CPU % + graph, RAM, network up/down, uptime, user, disk usage per mount (Linux and Windows servers, read-only, nothing installed on the server; Windows shows every drive C:, D:, E: ...). Also for **RDP** (via WMI/WinRM with the saved RDP account). Toggle with the **Monitor** button |
 | **SFTP** | Side panel in every SSH tab: browse, upload/download files and folders, drag-and-drop from Explorer, rename, delete, new folder |
 | **Other protocols** | Telnet · Mosh (through WSL) · **RDP in a tab** (Microsoft's own RDP engine, so NLA, clipboard, audio and dynamic resolution work) · VNC (built-in, with clipboard) · FTP / explicit FTPS · Amazon S3 and S3-compatible (MinIO, Wasabi, R2…) · Serial (COM) · WSL · local PowerShell |
 | **Workspace** | Tabs, **split panes** (mix any session types, draggable dividers), **MultiExec** (type once, send to all), **macros** (record / edit / replay with `{{sleep:ms}}`), find in scrollback, font zoom |
@@ -41,9 +41,9 @@ Node 20+ and Windows. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 `%APPDATA%\maroshell\` — `sessions.json` (secrets encrypted with Windows' per-user protection), `known_hosts.json`. Details and caveats in [SECURITY.md](SECURITY.md).
 
-## Monitoring RDP / VNC hosts
+## Monitoring RDP hosts
 
-The bar for RDP and VNC reads the remote machine over WMI (Windows) or SSH, not over the remote-desktop connection itself:
+The bar for RDP reads the remote Windows machine over WMI/WinRM with the saved RDP account, not over the remote-desktop connection itself:
 - The account must be an **administrator** on the target, and the target must be reachable on WinRM (TCP 5985) or DCOM (TCP 135). Windows servers usually allow WinRM already.
 - If the target is not in your domain, Windows requires it to be listed in your PC's WinRM *TrustedHosts* (run once in an administrator PowerShell: `winrm set winrm/config/client '@{TrustedHosts="<host>"}'`) or DCOM must be reachable. MaroShell never changes this setting itself; the bar tells you when it is the problem.
 
