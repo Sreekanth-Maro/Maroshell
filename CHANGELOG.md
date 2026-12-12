@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.1
+**Session logging and one-click updates.**
+- **Session logging:** a new **Log** toolbar button (also in the tab and pane right-click menus) saves the active terminal to a plain-text file with a timestamp on every line, colour codes removed. Tick *Log all output of this session to a file* in a session's settings to log it from the moment it connects. Files go to `Documents\MaroShell Logs` (right-click menu: *Open log folder*). Logging keeps going across auto-reconnects and stops when you close the tab. Anything the terminal shows is logged, including command output, but not passwords you type (they are not echoed).
+- **One-click update:** the "update available" notice now installs the update for you. It downloads the installer from this project's official GitHub release, checks it against the published SHA-256 checksum (a mismatching file is deleted, never run), installs silently and restarts MaroShell. Your saved sessions are kept. If anything fails it tells you why and offers the download page instead.
+
 ## 2.0.1
 **Jump hosts, auto-reconnect and colourful terminals.**
 - **Jump host (ProxyJump):** in an SSH session's settings, pick another saved SSH session under *Jump host*. MaroShell connects to it first and tunnels to the target through it, so servers on a private network work without a VPN. Jump hosts can be chained (up to 5 hops), each hop's host key is verified, jump connections close with the tab, and errors say which hop failed. Sessions behind a jump host show no online/offline dot, because your PC cannot probe them directly.

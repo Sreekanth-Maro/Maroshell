@@ -11,6 +11,7 @@
 | **Sessions** | Saved sessions in folders, quick-connect filter, duplicate / import / export, **passwords and key passphrases saved encrypted**, live online/offline dot on every session |
 | **SSH** | Password, private key (+ passphrase) or OpenSSH agent login · **jump hosts / bastions (chainable)** · **auto-reconnect** · keep-alive · startup command · local port forwarding · host-key verification (trust on first use, changed keys refused) |
 | **Terminal** | Built-in **colour highlighting** of output (IPs, MACs, dates, errors, warnings, OK/UP…) with the MaroShell dark palette, always on; leaves text the server already coloured and full-screen programs alone |
+| **Records** | **Session logging** to timestamped text files (`Documents\MaroShell Logs`), per session or on demand |
 | **Remote monitoring** | Live bar under every SSH terminal: host name, CPU % + graph, RAM, network up/down, uptime, user, disk usage per mount (Linux and Windows servers, read-only, nothing installed on the server; Windows shows every drive C:, D:, E: ...). Also for **RDP** (via WMI/WinRM with the saved RDP account). Toggle with the **Monitor** button |
 | **SFTP** | Side panel in every SSH tab: **follows the terminal's current folder** (checkbox, Linux servers), browse, upload/download files and folders, drag-and-drop from Explorer, rename, delete, new folder |
 | **Other protocols** | Telnet · Mosh (through WSL) · **RDP in a tab** (Microsoft's own RDP engine, so NLA, clipboard, audio and dynamic resolution work) · VNC (built-in, with clipboard) · FTP / explicit FTPS · Amazon S3 and S3-compatible (MinIO, Wasabi, R2…) · Serial (COM) · WSL · local PowerShell |
@@ -68,4 +69,4 @@ Third-party components keep their own licenses: [THIRD_PARTY_NOTICES.md](THIRD_P
 
 ## Update notice
 
-On start, MaroShell makes one request to the GitHub Releases API to see whether a newer stable version exists, and shows a link in the status bar if so. Nothing is downloaded or installed automatically and no data about you is sent. To turn it off, run `localStorage.setItem('noUpdateCheck','1')` in the developer console (Ctrl+Shift+I), or block `api.github.com`.
+On start, MaroShell makes one request to the GitHub Releases API to see whether a newer stable version exists, and shows a link in the status bar if so. Clicking it (after you confirm) downloads that release's installer, **verifies it against the SHA-256 checksum published in the same release**, installs it silently and restarts MaroShell. Nothing is installed without your click, and no data about you is sent. If you prefer to install manually, use the Releases page instead. To turn the check off, run `localStorage.setItem('noUpdateCheck','1')` in the developer console (Ctrl+Shift+I), or block `api.github.com`.

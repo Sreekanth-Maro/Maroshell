@@ -109,7 +109,7 @@ ipcMain.handle('sessions:import', async () => {
   if (!Array.isArray(incoming)) return { error: 'Not a valid sessions file' };
   let n = 0;
   const add = [];
-  const FIELDS = ['type', 'name', 'folder', 'host', 'port', 'username', 'authType', 'password', 'keyPath', 'passphrase', 'startup', 'tunnels', 'distro', 'bucket', 'region', 'endpoint', 'ftps', 'jump', 'autoReconnect'];
+  const FIELDS = ['type', 'name', 'folder', 'host', 'port', 'username', 'authType', 'password', 'keyPath', 'passphrase', 'startup', 'tunnels', 'distro', 'bucket', 'region', 'endpoint', 'ftps', 'jump', 'autoReconnect', 'log'];
   for (const raw of incoming) {
     if (!raw || typeof raw !== 'object' || (!raw.host && !['local', 'wsl'].includes(raw.type))) continue;
     const s = {}; for (const k of FIELDS) if (raw[k] !== undefined) s[k] = raw[k]; // whitelist: an imported file can never carry e.g. a custom "shell" to execute
@@ -147,8 +147,45 @@ ipcMain.handle('update:check', async () => {
     const r = await enet.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { 'User-Agent': 'MaroShell', Accept: 'application/vnd.github+json' } });
     if (!r.ok) return null;
     const j = await r.json();
-    return j.tag_name && isNewer(j.tag_name, app.getVersion()) ? { version: j.tag_name.replace(/^v/, ''), url: j.html_url } : null;
+    if (!(j.tag_name && isNewer(j.tag_name, app.getVersion()))) return null;
+    const asset = re => (j.assets || []).find(a => re.test(a.name));
+    const exe = asset(/^MaroShell-Setup-.*\.exe$/), sums = asset(/^SHA256SUMS\.txt$/);
+    pendingUpdate = exe && sums ? { exe: exe.browser_download_url, sums: sums.browser_download_url } : null;
+    return { version: j.tag_name.replace(/^v/, ''), url: j.html_url, canInstall: !!pendingUpdate };
   } catch { return null; }
+});
+// ---------- one-click update: download the installer from this repo's release, verify SHA-256, install silently, restart ----------
+const UPDATE_PREFIX = `https://github.com/${REPO}/releases/download/`;
+let pendingUpdate = null; // set by update:check; the renderer never supplies URLs
+async function downloadVerified(fetchFn, exeUrl, sumsUrl, dest, onProgress) {
+  const crypto2 = require('crypto'); const { Readable } = require('stream'); const { pipeline } = require('stream/promises');
+  const sumsRes = await fetchFn(sumsUrl); if (!sumsRes.ok) throw new Error('could not download SHA256SUMS.txt (' + sumsRes.status + ')');
+  const sums = await sumsRes.text(); const name = path.basename(new URL(exeUrl).pathname);
+  const line = sums.split(/\r?\n/).map(l => l.trim().split(/\s+\*?/)).find(p => p[1] === name); const want = line && line[0].toLowerCase();
+  if (!want || !/^[0-9a-f]{64}$/.test(want)) throw new Error('no checksum published for ' + name);
+  const res = await fetchFn(exeUrl); if (!res.ok || !res.body) throw new Error('download failed (' + res.status + ')');
+  const total = Number(res.headers.get('content-length')) || 0; let got = 0; const hash = crypto2.createHash('sha256');
+  const counter = new (require('stream').Transform)({ transform(chunk, _enc, cb) { got += chunk.length; hash.update(chunk); if (total && onProgress) onProgress(Math.min(100, Math.floor(got * 100 / total))); cb(null, chunk); } });
+  try { await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(dest)); } catch (e) { try { fs.unlinkSync(dest); } catch {} throw e; }
+  if (hash.digest('hex') !== want) { try { fs.unlinkSync(dest); } catch {} throw new Error('checksum mismatch: the downloaded file is not the published installer, so it was deleted'); }
+  return dest;
+}
+function launchInstaller(installer, exe) {
+  const q = s => "'" + String(s).replace(/'/g, "''") + "'";
+  const ps = `Start-Sleep -Seconds 3; Start-Process -FilePath ${q(installer)} -ArgumentList '/S' -Wait; Start-Process -FilePath ${q(exe)}; Remove-Item -Force ${q(installer)} -ErrorAction SilentlyContinue`;
+  spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+}
+ipcMain.handle('update:install', async () => {
+  const u = pendingUpdate;
+  if (!u || !u.exe || !u.sums || !u.exe.startsWith(UPDATE_PREFIX) || !u.sums.startsWith(UPDATE_PREFIX)) return { ok: false, error: 'no update is available' };
+  if (!app.isPackaged) return { ok: false, error: 'one-click update works in the installed app only' };
+  try {
+    const dest = path.join(app.getPath('temp'), path.basename(new URL(u.exe).pathname));
+    await downloadVerified(enet.fetch.bind(enet), u.exe, u.sums, dest, p => send('update:progress', p));
+    launchInstaller(dest, process.execPath);
+    setTimeout(() => app.quit(), 300);
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message }; }
 });
 ipcMain.handle('update:open', (_e, url) => { if (typeof url === 'string' && url.startsWith(`https://github.com/${REPO}/`)) shell.openExternal(url); });
 ipcMain.handle('net:check', async (_e, targets) => {
@@ -361,6 +398,27 @@ async function throughJumps(cfg, entry) {
   }
   return sock;
 }
+
+// ---------- session logging: plain-text, timestamped, written to Documents\MaroShell Logs ----------
+const logs = new Map(); // leaf id -> { stream, file }
+const logDir = () => path.join(app.getPath('documents'), 'MaroShell Logs');
+const safeFile = n => (String(n || 'session').replace(/[^\w.\- ]+/g, '_').replace(/^\.+/, '').slice(0, 60).trim() || 'session');
+ipcMain.handle('log:start', (_e, id, name) => {
+  if (typeof id !== 'string') return { ok: false, error: 'bad id' };
+  if (logs.has(id)) return { ok: true, file: logs.get(id).file };
+  try {
+    fs.mkdirSync(logDir(), { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
+    const file = path.join(logDir(), `${safeFile(name)}_${stamp}.log`); // the file name never comes from the renderer unsanitised
+    const stream = fs.createWriteStream(file, { flags: 'a' }); stream.on('error', () => {});
+    stream.write(`# MaroShell log - ${String(name || '').replace(/[\r\n]/g, ' ')} - started ${new Date().toISOString()}\n`);
+    logs.set(id, { stream, file }); return { ok: true, file };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.on('log:append', (_e, id, text) => { const l = logs.get(id); if (l && typeof text === 'string') l.stream.write(text); });
+ipcMain.on('log:stop', (_e, id) => { const l = logs.get(id); if (l) { logs.delete(id); try { l.stream.end(); } catch {} } });
+ipcMain.handle('log:openFolder', async () => { try { fs.mkdirSync(logDir(), { recursive: true }); await shell.openPath(logDir()); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } });
+app.on('before-quit', () => { for (const [id] of [...logs]) { const l = logs.get(id); logs.delete(id); try { l.stream.end(); } catch {} } });
 
 function connectSsh(tabId, cfg, resolve) {
   const client = new Client();

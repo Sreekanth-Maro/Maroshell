@@ -137,7 +137,7 @@ function openDlg(s) {
   $('f_user').value = s?.username || ''; $('f_auth').value = s?.authType || 'password';
   $('f_pass').value = s?.password || ''; $('f_key').value = s?.keyPath || ''; $('f_phrase').value = s?.passphrase || ''; $('f_cmd').value = s?.startup || '';
   $('f_tun').value = (s?.tunnels || []).map(t => `${t.lport}:${t.rhost}:${t.rport}`).join('\n');
-  fillJump(); $('f_jump').value = s?.jump || ''; $('f_autorc').checked = s?.autoReconnect !== false; $('f_distro').value = s?.distro || ''; $('f_bucket').value = s?.bucket || ''; $('f_region').value = s?.region || ''; $('f_endpoint').value = s?.endpoint || ''; $('f_ftps').value = s?.ftps ? '1' : '';
+  $('f_log').checked = !!s?.log; fillJump(); $('f_jump').value = s?.jump || ''; $('f_autorc').checked = s?.autoReconnect !== false; $('f_distro').value = s?.distro || ''; $('f_bucket').value = s?.bucket || ''; $('f_region').value = s?.region || ''; $('f_endpoint').value = s?.endpoint || ''; $('f_ftps').value = s?.ftps ? '1' : '';
   dlgType = s?.type || 'ssh'; $('f_port').value = s?.port || DEFPORT[dlgType] || 22; refreshDlg(); if (dlgType === 'serial') setType('serial');
   $('modal').classList.remove('hidden'); $('f_host').focus();
 }
@@ -146,6 +146,7 @@ function readDlg() {
   const host = $('f_host').value.trim();
   return { id: editing?.id, type: dlgType, folder: $('f_folder').value.trim(), name: $('f_name').value.trim() || (dlgType === 'local' ? 'Local shell' : dlgType === 's3' ? 'S3 ' + ($('f_bucket').value.trim() || 'buckets') : dlgType === 'wsl' ? 'WSL ' + ($('f_distro').value.trim() || 'default') : host), distro: $('f_distro').value.trim(), bucket: $('f_bucket').value.trim(), region: $('f_region').value.trim(), endpoint: $('f_endpoint').value.trim(), ftps: !!$('f_ftps').value,
     host, port: Number($('f_port').value) || DEFPORT[dlgType] || 22, username: $('f_user').value.trim(), authType: $('f_auth').value,
+    log: dlgType === 'ssh' && $('f_log').checked ? true : undefined,
     jump: dlgType === 'ssh' ? ($('f_jump').value || undefined) : undefined, autoReconnect: dlgType === 'ssh' ? $('f_autorc').checked : undefined,
     password: $('f_pass').value, keyPath: $('f_key').value, passphrase: $('f_phrase').value, startup: $('f_cmd').value, tunnels };
 }
@@ -180,6 +181,7 @@ function newWorkspace(cfg) {
   tab.onauxclick = e => { if (e.button === 1) closeWs(ws); };
   tab.oncontextmenu = e => { e.preventDefault(); const items = [];
     if (ws.leaves.size === 1) { const l = [...ws.leaves][0]; items.push(['Reconnect', () => reconnect(l)]); }
+    if (ws.leaves.size === 1) items.push(...logMenuItems([...ws.leaves][0]));
     items.push(['Close tab', () => closeWs(ws)]); menu(e, items); };
   $('panes').appendChild(pane); $('tabs').appendChild(tab); $('welcome').classList.add('hidden');
   wsps.set(id, ws); return ws;
@@ -192,7 +194,7 @@ function activateWs(ws) {
   setTimeout(() => ws.leaves.forEach(l => { try { l.fit?.fit(); } catch {} }), 30);
 }
 function setFocus(t) {
-  activeId = t.id; activeWs = t.ws; t.ws.focus = t.id;
+  activeId = t.id; setTimeout(refreshLogBtn, 0); activeWs = t.ws; t.ws.focus = t.id;
   t.ws.leaves.forEach(l => l.el.classList.toggle('focus', l === t));
   if (t.term) t.term.focus(); else if (t.rfb) t.rfb.focus(); else if (t.cfg.type === 'rdp' && t.rdpStarted) api.rdp.cmd(t.id, { cmd: 'focus' });
 }
@@ -260,7 +262,7 @@ async function connect(cfg, splitDir) {
   tabs.set(id, t); ws.leaves.add(t);
   el.addEventListener('mousedown', () => { if (activeId !== id) setFocus(t); }, true);
   el.querySelector('.lx').onclick = () => closeLeaf(t);
-  el.querySelector('.lhead').oncontextmenu = e => { e.preventDefault(); menu(e, [['Reconnect', () => reconnect(t)], ['Close pane', () => closeLeaf(t)]]); };
+  el.querySelector('.lhead').oncontextmenu = e => { e.preventDefault(); menu(e, [['Reconnect', () => reconnect(t)], ...logMenuItems(t), ['Close pane', () => closeLeaf(t)]]); };
   activateWs(ws); setFocus(t); refreshTab(ws);
 
   if (type === 'rdp' && monitorOn) api.mon.start(id, cfg);
@@ -325,6 +327,7 @@ async function startSession(t) {
   if (!tabs.has(id)) { if (r.ok) api.ssh.close(id); return false; }
   if (!r.ok) { term.writeln(`\x1b[31mConnection failed: ${r.error}\x1b[0m`); leafState(t, 'dead'); setStatus('Failed: ' + r.error); return false; }
   leafState(t, 'live'); setStatus(`Connected: ${cfg.name || cfg.host || type}`);
+  if (cfg.log && !t.logOn) await startLog(t);
   if (cfg.startup && type === 'ssh') api.ssh.write(id, toBin(cfg.startup + '\n'));
   term.focus(); return true;
 }
@@ -429,6 +432,7 @@ function reconnect(t) {
 }
 function closeLeaf(t, keepWs) {
   if (!tabs.has(t.id)) return;
+  if (t.logOn) stopLog(t);
   if (t.cfg.type === 'rdp') api.mon.stop(t.id);
   api.ssh.close(t.id); if (t.cfg.type === 'rdp') { api.rdp.close(t.id); delete lastRdpSig[t.id]; } try { t.term?.dispose(); } catch {} const r = t.rfb; t.rfb = null; try { r?.disconnect(); } catch {}
   tabs.delete(t.id); t.ws.leaves.delete(t); detachLeafEl(t.el);
@@ -540,7 +544,34 @@ function writeOutput(t, binStr) {
   if (tail) { t.hlCarry = tail[0]; data = data.slice(0, tail.index); t.hlTimer = setTimeout(() => flushHl(t), 25); }
   if (data) t.term.write(highlight(t, data));
 }
-api.ssh.onData((id, d) => { const t = tabs.get(id); if (t && t.term) writeOutput(t, d); });
+// ---------- session logging ----------
+const tsNow = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `[${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}] `; };
+const ANSI_RE = /\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()#][0-9A-Za-z]|\x1b[=>78DEHMNOc]/g;
+function logEmit(t, s) { if (!s) return; api.log.append(t.id, (t.logStart ? tsNow() : '') + s); t.logStart = s.endsWith('\n'); }
+function logFlush(t) { if (t.logTimer) { clearTimeout(t.logTimer); t.logTimer = null; } if (t.logBuf) { logEmit(t, t.logBuf); t.logBuf = ''; } }
+function logFeed(t, binStr) {
+  t.logDec = t.logDec || new TextDecoder('utf-8');
+  let text = (t.logCarry || '') + t.logDec.decode(fromBin(binStr), { stream: true }); t.logCarry = '';
+  const esc = /\x1b(?:\[[0-9;?]*[ -\/]*|\][^\x07\x1b]*)?$/.exec(text); if (esc) { t.logCarry = esc[0]; text = text.slice(0, esc.index); } // incomplete escape: wait for the rest
+  text = text.replace(ANSI_RE, '');
+  for (const ch of text) {
+    if (ch === '\n') { logEmit(t, t.logBuf + '\n'); t.logBuf = ''; }
+    else if (ch === '\b' || ch === '\x7f') t.logBuf = t.logBuf.slice(0, -1);
+    else if (ch === '\t' || ch >= ' ') t.logBuf += ch;
+  }
+  if (t.logTimer) clearTimeout(t.logTimer); if (t.logBuf) t.logTimer = setTimeout(() => logFlush(t), 1200); // show an idle prompt line too
+}
+async function startLog(t) {
+  if (!t.term || t.logOn) return true;
+  const r = await api.log.start(t.id, t.cfg.name || t.cfg.host || t.cfg.type);
+  if (!r.ok) { setStatus('Could not start logging: ' + r.error); return false; }
+  t.logOn = true; t.logStart = true; t.logBuf = ''; refreshLogBtn(); setStatus('Logging to ' + r.file); return true;
+}
+function stopLog(t) { if (!t.logOn) return; logFlush(t); t.logOn = false; api.log.stop(t.id); refreshLogBtn(); setStatus('Logging stopped'); }
+function refreshLogBtn() { const t = activeId && tabs.get(activeId); $('btnLog').classList.toggle('rec', !!(t && t.logOn)); }
+const logMenuItems = t => t && t.term ? [[t.logOn ? '■ Stop logging' : '● Start logging to file', () => t.logOn ? stopLog(t) : startLog(t)], ['Open log folder', () => api.log.openFolder()]] : [];
+$('btnLog').onclick = e => { const t = activeId && tabs.get(activeId); if (!t || !t.term) return setStatus('Open a terminal first'); t.logOn ? stopLog(t) : startLog(t); };
+api.ssh.onData((id, d) => { const t = tabs.get(id); if (t && t.term) { writeOutput(t, d); if (t.logOn) logFeed(t, d); } });
 api.ssh.onClosed((id, unexpected) => { const t = tabs.get(id); if (t && !t.term) { leafState(t, 'dead'); setStatus('Connection closed: ' + (t.cfg.name || t.cfg.host)); } else if (t && unexpected && t.cfg.type === 'ssh' && t.cfg.autoReconnect !== false) { leafState(t, 'dead'); t.term.writeln('\r\n\x1b[31m[connection lost]\x1b[0m'); autoReconnect(t); } else if (t) { leafState(t, 'dead'); t.term.writeln('\r\n\x1b[33m[Session closed — right-click the tab/pane header to reconnect]\x1b[0m'); } });
 api.ssh.onSftpReady(id => { const t = tabs.get(id); if (t) sftpGo(t, '.'); });
 
@@ -692,6 +723,17 @@ window.api.version().then(v => { $('sver').textContent = 'v' + v; });
 // Update notice (set localStorage 'noUpdateCheck' = '1' to turn it off)
 if (localStorage.getItem('noUpdateCheck') !== '1') setTimeout(() => window.api.update.check().then(u => {
   if (!u) return;
-  const a = $('supd'); a.textContent = `⬆ MaroShell ${u.version} available — click to download`; a.classList.remove('hidden');
-  a.onclick = e => { e.preventDefault(); window.api.update.open(u.url); };
+  const a = $('supd'); a.textContent = '⬆ MaroShell ' + u.version + ' available — click to update'; a.classList.remove('hidden');
+  const openPage = ev => { ev.preventDefault(); window.api.update.open(u.url); };
+  a.onclick = async e => {
+    e.preventDefault();
+    if (!u.canInstall) return openPage(e);
+    const live = [...tabs.values()].filter(t => t.live).length;
+    if (!confirm('Install MaroShell ' + u.version + ' now?\n\nIt is downloaded from the official GitHub release, checked against its published SHA-256 checksum, installed, and MaroShell restarts.' + (live ? '\n\n' + live + ' open session(s) will be closed.' : '') + '\nYour saved sessions are kept.')) return;
+    a.onclick = ev => ev.preventDefault(); a.textContent = '⬇ Downloading update…';
+    const r = await window.api.update.install();
+    if (r && !r.ok) { a.textContent = '⚠ Update failed: ' + r.error + ' — click to open the download page'; a.onclick = openPage; }
+    else a.textContent = '✔ Installing… MaroShell will restart';
+  };
+  window.api.update.onProgress(p => { if (/Downloading/.test($('supd').textContent)) $('supd').textContent = '⬇ Downloading update ' + p + '%'; });
 }), 4000);
