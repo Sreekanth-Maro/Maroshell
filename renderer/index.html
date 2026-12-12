@@ -26,7 +26,6 @@
   <span class="sep"></span>
   <button id="btnZoomOut"><span class="ic">A−</span>Font</button>
   <button id="btnZoomIn"><span class="ic">A+</span>Font</button>
-  <span class="sep"></span>
   <button id="btnRefresh" title="Re-check connectivity of all sessions"><span class="ic">⟳</span>Check</button>
   <button id="btnImport" title="Import sessions"><span class="ic">⇩</span>Import</button>
   <button id="btnExport" title="Export sessions"><span class="ic">⇧</span>Export</button>
@@ -70,6 +69,8 @@
     <label>Passphrase (saved encrypted) <input id="f_phrase" type="password"></label>
   </div>
   <div id="g_ssh">
+    <label>Jump host — connect through another saved SSH session (optional) <select id="f_jump"><option value="">None (direct)</option></select></label>
+    <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f_autorc" checked style="width:auto"> Auto-reconnect if the connection drops</label>
     <label>Startup command (optional) <input id="f_cmd" placeholder="e.g. cd /var/log"></label>
     <label>Port forwarding — one per line: <code>localPort:remoteHost:remotePort</code> <textarea id="f_tun" rows="2" placeholder="8080:127.0.0.1:80"></textarea></label>
   </div>

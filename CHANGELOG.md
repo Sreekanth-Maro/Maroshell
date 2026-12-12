@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.1
+**Jump hosts, auto-reconnect and colourful terminals.**
+- **Jump host (ProxyJump):** in an SSH session's settings, pick another saved SSH session under *Jump host*. MaroShell connects to it first and tunnels to the target through it, so servers on a private network work without a VPN. Jump hosts can be chained (up to 5 hops), each hop's host key is verified, jump connections close with the tab, and errors say which hop failed. Sessions behind a jump host show no online/offline dot, because your PC cannot probe them directly.
+- **Auto-reconnect:** if an SSH connection drops (network loss, server reboot, keep-alive timeout), the same tab reconnects by itself with a countdown (2, 3, 5, 8, 13, 20, 30, 30 seconds), keeps your scrollback and re-runs the startup command. Press any key to cancel. Typing `exit` or closing the tab never reconnects. Turn it off per session with the *Auto-reconnect* checkbox.
+- **Built-in colour highlighting:** terminal output is coloured automatically with the MaroShell palette, like MobaXterm: IP addresses (IPv4 and IPv6, with /prefix) and MAC addresses in purple, dates and times in cyan, URLs underlined, and status words such as ERROR/Failed/DOWN (red), WARNING/UNKNOWN (yellow), OK/UP/active/running (green). It never touches text the server already coloured, or full-screen programs (vim, htop, less). There is nothing to switch on or off.
+- **Fix:** the toolbar menus (Split and Macros) closed themselves the instant you clicked their button, because the opening click also counted as a click-away. They now stay open until you pick an item or click elsewhere.
+
 ## 1.4.0
 **Follow terminal folder.** The SFTP panel of an SSH tab has a new *Follow terminal folder* checkbox (on by default, remembered). When you `cd` in the terminal, the file panel jumps to the same folder. Manual browsing in the panel is never overridden; it only follows when the terminal's folder actually changes.
 - Works on Linux servers with no setup on the server and nothing typed into your terminal: the shell is started with a marker variable (`LC_MARO`, accepted by OpenSSH's default `AcceptEnv LC_*`) and a short read-only check finds the shell's folder every ~1.5 s.

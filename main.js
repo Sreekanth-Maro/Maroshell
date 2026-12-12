@@ -109,7 +109,7 @@ ipcMain.handle('sessions:import', async () => {
   if (!Array.isArray(incoming)) return { error: 'Not a valid sessions file' };
   let n = 0;
   const add = [];
-  const FIELDS = ['type', 'name', 'folder', 'host', 'port', 'username', 'authType', 'password', 'keyPath', 'passphrase', 'startup', 'tunnels', 'distro', 'bucket', 'region', 'endpoint', 'ftps'];
+  const FIELDS = ['type', 'name', 'folder', 'host', 'port', 'username', 'authType', 'password', 'keyPath', 'passphrase', 'startup', 'tunnels', 'distro', 'bucket', 'region', 'endpoint', 'ftps', 'jump', 'autoReconnect'];
   for (const raw of incoming) {
     if (!raw || typeof raw !== 'object' || (!raw.host && !['local', 'wsl'].includes(raw.type))) continue;
     const s = {}; for (const k of FIELDS) if (raw[k] !== undefined) s[k] = raw[k]; // whitelist: an imported file can never carry e.g. a custom "shell" to execute
@@ -327,22 +327,58 @@ function startCwd(entry, tabId) {
 function stopCwd(entry) { if (entry.cwdTimer) { clearInterval(entry.cwdTimer); entry.cwdTimer = null; } }
 ipcMain.on('cwd:set', (_e, id, on) => { const c = conns.get(id); if (c && c.kind === 'ssh') on ? startCwd(c, id) : stopCwd(c); });
 
+// ---------- jump hosts (ProxyJump): connect through one or more saved SSH sessions ----------
+function authOpts(c) {
+  const o = {};
+  if (c.authType === 'key') { o.privateKey = fs.readFileSync(c.keyPath); if (c.passphrase) o.passphrase = c.passphrase; }
+  else if (c.authType === 'agent') o.agent = '\\\\.\\pipe\\openssh-ssh-agent';
+  else o.password = c.password;
+  return o;
+}
+function dialHop(h, sock, label) {
+  return new Promise((resolve, reject) => {
+    const c = new Client(); let mismatch = false, broken = false, settled = false;
+    const bad = m => { if (!settled) { settled = true; try { c.end(); } catch {} reject(new Error(`Jump host ${label}: ${m}`)); } };
+    c.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => h.password || '')));
+    c.on('ready', () => { settled = true; resolve(c); });
+    c.on('error', e => bad(broken ? 'known_hosts.json could not be read' : mismatch ? 'HOST KEY CHANGED (possible man-in-the-middle). Right-click that session > Forget host key if it was reinstalled.' : e.message));
+    c.on('close', () => bad('connection closed'));
+    const port = Number(h.port) || 22;
+    try {
+      c.connect({ host: h.host, port, username: h.username, readyTimeout: 20000, keepaliveInterval: 15000, tryKeyboard: true, hostHash: 'sha256', sock: sock || undefined,
+        hostVerifier: x => { try { const ok = knownHostsCheck(h.host, port, x); if (!ok) mismatch = true; return ok; } catch { broken = true; return false; } }, ...authOpts(h) });
+    } catch (e) { bad(e.message); }
+  });
+}
+const forwardTo = (c, host, port) => new Promise((res, rej) => c.forwardOut('127.0.0.1', 0, host, port, (e, s) => e ? rej(new Error(`could not reach ${host}:${port} through the jump host (${e.message})`)) : res(s)));
+async function throughJumps(cfg, entry) {
+  const hops = cfg.jumps || []; let sock = null;
+  for (let i = 0; i < hops.length; i++) {
+    const h = hops[i]; const label = h.name || h.host;
+    const c = await dialHop(h, sock, label); entry.jumps.push(c);
+    const next = i + 1 < hops.length ? hops[i + 1] : cfg;
+    try { sock = await forwardTo(c, next.host, Number(next.port) || 22); } catch (e) { throw new Error(`Jump host ${label}: ${e.message}`); }
+  }
+  return sock;
+}
+
 function connectSsh(tabId, cfg, resolve) {
   const client = new Client();
-  const entry = { kind: 'ssh', client, stream: null, sftp: null, servers: [],
+  const entry = { kind: 'ssh', client, stream: null, sftp: null, servers: [], jumps: [], live: false, exited: false, userClosed: false,
     write: b => entry.stream && entry.stream.write(b), resize: (c, r) => entry.stream && entry.stream.setWindow(r, c, 0, 0),
-    close: () => { stopMonitor(entry); stopCwd(entry); entry.servers.forEach(s => s.close()); try { client.end(); } catch {} setTimeout(() => { try { client.destroy(); } catch {} }, 1500); } };
+    close: () => { entry.userClosed = true; stopMonitor(entry); stopCwd(entry); entry.servers.forEach(s => s.close()); try { client.end(); } catch {} setTimeout(() => { try { client.destroy(); } catch {} entry.jumps.forEach(j => { try { j.end(); } catch {} }); }, 1500); } };
   conns.set(tabId, entry);
   let done = false, hostMismatch = false, khBroken = false;
-  const fail = msg => { if (!done) { done = true; conns.delete(tabId); try { client.end(); } catch {} resolve({ ok: false, error: msg }); } };
+  const fail = msg => { if (!done) { done = true; if (conns.get(tabId) === entry) conns.delete(tabId); try { client.end(); } catch {} entry.jumps.forEach(j => { try { j.end(); } catch {} }); resolve({ ok: false, error: msg }); } };
 
   client.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => cfg.password || '')));
   client.on('ready', () => {
     client.shell({ term: 'xterm-256color', cols: cfg.cols || 120, rows: cfg.rows || 30 }, { env: { LC_MARO: tabId } }, (err, stream) => {
       if (err) return fail(err.message);
-      entry.stream = stream; done = true;
+      entry.stream = stream; done = true; entry.live = true;
       stream.on('data', d => send('ssh:data', tabId, d.toString('binary')));
       stream.stderr.on('data', d => send('ssh:data', tabId, d.toString('binary')));
+      stream.on('exit', () => { entry.exited = true; }); // a clean 'exit' from the shell is not a dropped connection
       stream.on('close', () => client.end());
       resolve({ ok: true });
       if (cfg.monitor) startMonitor(entry, tabId);
@@ -352,7 +388,7 @@ function connectSsh(tabId, cfg, resolve) {
     client.sftp((err, sftp) => { if (!err) { entry.files = sftpFiles(sftp); send('sftp:ready', tabId); } });
   });
   client.on('error', e => { if (!done) fail(khBroken ? 'known_hosts.json could not be read, so the server identity cannot be verified. Delete that file in the MaroShell data folder to reset trust, then reconnect.' : hostMismatch ? 'HOST KEY CHANGED for this server (possible man-in-the-middle). If the server was reinstalled, right-click the session > Forget host key.' : e.message); else outText(tabId, `\r\n\x1b[31m[connection error: ${e.message}]\x1b[0m\r\n`); });
-  client.on('close', () => { stopMonitor(entry); stopCwd(entry); entry.servers.forEach(s => s.close()); fail('Connection closed before it was established'); conns.delete(tabId); send('ssh:closed', tabId); });
+  client.on('close', () => { stopMonitor(entry); stopCwd(entry); entry.servers.forEach(s => s.close()); fail('Connection closed before it was established'); entry.jumps.forEach(j => { try { j.end(); } catch {} }); if (conns.get(tabId) === entry) conns.delete(tabId); send('ssh:closed', tabId, entry.live && !entry.exited && !entry.userClosed); });
 
   const opts = {
     host: cfg.host, port: Number(cfg.port) || 22, username: cfg.username, readyTimeout: 20000, keepaliveInterval: 15000, tryKeyboard: true,
@@ -362,7 +398,8 @@ function connectSsh(tabId, cfg, resolve) {
     if (cfg.authType === 'key') { opts.privateKey = fs.readFileSync(cfg.keyPath); if (cfg.passphrase) opts.passphrase = cfg.passphrase; }
     else if (cfg.authType === 'agent') opts.agent = '\\\\.\\pipe\\openssh-ssh-agent';
     else opts.password = cfg.password;
-    client.connect(opts);
+    if (cfg.jumps && cfg.jumps.length) throughJumps(cfg, entry).then(sock => { if (conns.get(tabId) !== entry) { entry.jumps.forEach(j => { try { j.end(); } catch {} }); return; } opts.sock = sock; client.connect(opts); }).catch(e => fail(e.message));
+    else client.connect(opts);
   } catch (e) { fail(e.message); }
 }
 

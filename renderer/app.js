@@ -9,6 +9,7 @@ const CHECKABLE = ['ssh', 'telnet', 'mosh', 'rdp', 'vnc', 'ftp']; // plain TCP r
 const ALWAYS_ON = ['local', 'wsl'];
 const FILEONLY = ['ftp', 's3'];
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 const setStatus = t => $('stext').textContent = t;
 const toBin = s => unescape(encodeURIComponent(s));
 const fromBin = s => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
@@ -24,13 +25,15 @@ function ask(label, def) {
   });
 }
 function menu(e, items) {
+  menuStamp = performance.now();
   const m = $('ctx'); m.innerHTML = '';
   for (const [label, fn] of items) { const d = document.createElement('div'); d.textContent = label; d.onclick = () => { m.classList.add('hidden'); fn(); }; m.appendChild(d); }
   m.classList.remove('hidden');
   m.style.left = Math.max(0, Math.min(e.clientX, innerWidth - m.offsetWidth - 4)) + 'px';
   m.style.top = Math.max(0, Math.min(e.clientY, innerHeight - m.offsetHeight - 4)) + 'px';
 }
-document.addEventListener('click', () => $('ctx').classList.add('hidden'));
+let menuStamp = 0; // the click that opened a toolbar menu must not also close it
+document.addEventListener('click', e => { if (e.timeStamp > menuStamp) $('ctx').classList.add('hidden'); });
 
 // ---------- clipboard ----------
 function copySel() { const t = activeId && tabs.get(activeId); const s = t && t.term && t.term.getSelection(); if (s) { api.clip.write(s); setStatus('Copied ' + s.length + ' characters'); } }
@@ -63,12 +66,12 @@ function renderTree() {
     if (closed) continue;
     for (const s of items) {
       const d = document.createElement('div'); d.className = 'sess';
-      const ms = status[s.id], st = ALWAYS_ON.includes(s.type) ? 'on' : !CHECKABLE.includes(s.type) ? '' : ms === undefined ? '' : ms === null ? 'off' : 'on';
+      const ms = status[s.id], st = ALWAYS_ON.includes(s.type) ? 'on' : (!CHECKABLE.includes(s.type) || s.jump) ? '' : ms === undefined ? '' : ms === null ? 'off' : 'on';
       d.innerHTML = `<span class="d ${st}"></span><span class="ty"></span><span class="nm"></span>`;
       d.querySelector('.ty').textContent = (s.type || 'ssh').toUpperCase();
       d.querySelector('.nm').textContent = s.name || s.host;
       const sm = document.createElement('small'); sm.textContent = s.type === 'local' ? '' : s.type === 'wsl' ? (s.distro || 'default') : s.type === 's3' ? (s.bucket || '') : `${s.host}`; d.querySelector('.nm').appendChild(sm);
-      d.title = !CHECKABLE.includes(s.type) ? (s.type || '').toUpperCase() : `${s.username ? s.username + '@' : ''}${s.host}:${s.port}  ·  ${ms === undefined ? 'checking…' : ms === null ? 'unreachable' : 'online (' + ms + ' ms)'}`;
+      d.title = s.jump ? 'via jump host: ' + ((sessions.find(x => x.id === s.jump) || {}).name || '?') : !CHECKABLE.includes(s.type) ? (s.type || '').toUpperCase() : `${s.username ? s.username + '@' : ''}${s.host}:${s.port}  ·  ${ms === undefined ? 'checking…' : ms === null ? 'unreachable' : 'online (' + ms + ' ms)'}`;
       d.ondblclick = () => connect(s);
       d.oncontextmenu = e => { e.preventDefault(); menu(e, [['Connect', () => connect(s)], ['Edit', () => openDlg(s)],
         ['Duplicate', async () => { await api.sessions.save({ ...s, id: undefined, name: (s.name || s.host) + ' (copy)' }); loadSessions(); }],
@@ -81,7 +84,7 @@ function renderTree() {
   $('folders').innerHTML = [...new Set(sessions.map(s => s.folder).filter(Boolean))].map(f => `<option value="${f.replace(/"/g, '&quot;')}">`).join('');
 }
 async function checkAll() {
-  const targets = sessions.filter(s => CHECKABLE.includes(s.type || 'ssh') && s.host).map(s => ({ id: s.id, host: s.host, port: s.port || DEFPORT[s.type || 'ssh'] }));
+  const targets = sessions.filter(s => CHECKABLE.includes(s.type || 'ssh') && s.host && !s.jump).map(s => ({ id: s.id, host: s.host, port: s.port || DEFPORT[s.type || 'ssh'] }));
   if (!targets.length) return;
   status = { ...status, ...(await api.check(targets)) };
   for (const t of targets) if (status[t.id] === undefined) status[t.id] = null;
@@ -123,6 +126,10 @@ function refreshDlg() {
   $('lbl_pass').textContent = t === 's3' ? 'Secret access key (saved encrypted)' : 'Password (saved encrypted)';
 }
 const authUi = refreshDlg;
+function fillJump() {
+  const sel = $('f_jump'); sel.innerHTML = '<option value="">None (direct)</option>';
+  for (const s of sessions) if ((s.type || 'ssh') === 'ssh' && s.id !== editing?.id) { const o = document.createElement('option'); o.value = s.id; o.textContent = `${s.name || s.host}  (${s.username ? s.username + '@' : ''}${s.host})`; sel.appendChild(o); }
+}
 function openDlg(s) {
   editing = s && !s._new ? s : null;
   $('dlgTitle').textContent = editing ? 'Edit session' : 'New session';
@@ -130,7 +137,7 @@ function openDlg(s) {
   $('f_user').value = s?.username || ''; $('f_auth').value = s?.authType || 'password';
   $('f_pass').value = s?.password || ''; $('f_key').value = s?.keyPath || ''; $('f_phrase').value = s?.passphrase || ''; $('f_cmd').value = s?.startup || '';
   $('f_tun').value = (s?.tunnels || []).map(t => `${t.lport}:${t.rhost}:${t.rport}`).join('\n');
-  $('f_distro').value = s?.distro || ''; $('f_bucket').value = s?.bucket || ''; $('f_region').value = s?.region || ''; $('f_endpoint').value = s?.endpoint || ''; $('f_ftps').value = s?.ftps ? '1' : '';
+  fillJump(); $('f_jump').value = s?.jump || ''; $('f_autorc').checked = s?.autoReconnect !== false; $('f_distro').value = s?.distro || ''; $('f_bucket').value = s?.bucket || ''; $('f_region').value = s?.region || ''; $('f_endpoint').value = s?.endpoint || ''; $('f_ftps').value = s?.ftps ? '1' : '';
   dlgType = s?.type || 'ssh'; $('f_port').value = s?.port || DEFPORT[dlgType] || 22; refreshDlg(); if (dlgType === 'serial') setType('serial');
   $('modal').classList.remove('hidden'); $('f_host').focus();
 }
@@ -139,6 +146,7 @@ function readDlg() {
   const host = $('f_host').value.trim();
   return { id: editing?.id, type: dlgType, folder: $('f_folder').value.trim(), name: $('f_name').value.trim() || (dlgType === 'local' ? 'Local shell' : dlgType === 's3' ? 'S3 ' + ($('f_bucket').value.trim() || 'buckets') : dlgType === 'wsl' ? 'WSL ' + ($('f_distro').value.trim() || 'default') : host), distro: $('f_distro').value.trim(), bucket: $('f_bucket').value.trim(), region: $('f_region').value.trim(), endpoint: $('f_endpoint').value.trim(), ftps: !!$('f_ftps').value,
     host, port: Number($('f_port').value) || DEFPORT[dlgType] || 22, username: $('f_user').value.trim(), authType: $('f_auth').value,
+    jump: dlgType === 'ssh' ? ($('f_jump').value || undefined) : undefined, autoReconnect: dlgType === 'ssh' ? $('f_autorc').checked : undefined,
     password: $('f_pass').value, keyPath: $('f_key').value, passphrase: $('f_phrase').value, startup: $('f_cmd').value, tunnels };
 }
 const valid = s => NOHOST.includes(s.type) || s.host;
@@ -261,17 +269,16 @@ async function connect(cfg, splitDir) {
   if (FILEONLY.includes(type)) return connectFiles(t);
 
   const term = new Terminal({ fontFamily: 'Consolas, "Cascadia Mono", monospace', fontSize, cursorBlink: true, scrollback: 10000, allowProposedApi: true, rightClickSelectsWord: false,
-    theme: { background: '#000000', foreground: '#d6deeb', cursor: '#00e5ff', selectionBackground: '#1f3a6e',
-      black: '#000000', red: '#ff4d6d', green: '#2dff8a', yellow: '#ffd166', blue: '#4d9dff', magenta: '#b07cff', cyan: '#00e5ff', white: '#d6deeb',
-      brightBlack: '#4a5268', brightRed: '#ff7a93', brightGreen: '#6dffad', brightYellow: '#ffe08a', brightBlue: '#7ab6ff', brightMagenta: '#c9a3ff', brightCyan: '#6ff3ff', brightWhite: '#ffffff' } });
+    theme: { ...TERM_THEME } });
   const fit = new FitAddon.FitAddon(), search = new SearchAddon.SearchAddon();
   term.loadAddon(fit); term.loadAddon(search); term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => api.openLink(uri)));
   Object.assign(t, { term, fit, search });
-  const termEl = el.querySelector('.term');
+  const termEl = el.querySelector('.term'); termEl.style.background = TERM_THEME.background;
   term.open(termEl); setFocus(t);
 
   term.parser.registerOscHandler(7, data => { try { const u = new URL(data); if (u.protocol === 'file:') followTo(t, decodeURIComponent(u.pathname)); } catch {} return true; });
   term.onData(d => {
+    if (t.arBusy && !t.live) { t.arCancel = true; return; } // any key cancels a pending auto-reconnect
     if (rec && d !== '\x1b[I' && d !== '\x1b[O') rec.text += recEscape(d);
     if (multiExec) { for (const o of tabs.values()) if (o.live && o.term) api.ssh.write(o.id, toBin(d)); } else if (t.live) api.ssh.write(id, toBin(d));
   });
@@ -295,15 +302,51 @@ async function connect(cfg, splitDir) {
 
   if (type === 'ssh') setupSftp(t);
   const label = type === 'local' ? 'local shell' : type === 'wsl' ? 'WSL ' + (cfg.distro || '(default)') : `${cfg.username ? cfg.username + '@' : ''}${cfg.host}:${cfg.port} (${type})`;
-  term.writeln(`\x1b[36mConnecting to ${label} ...\x1b[0m`);
-  try { fit.fit(); } catch {}
-  const r = await api.ssh.connect(id, { ...cfg, cols: term.cols, rows: term.rows, monitor: type === 'ssh' && monitorOn, follow: type === 'ssh' && followOn });
-  if (!tabs.has(id)) { if (r.ok) api.ssh.close(id); return; }
-  if (!r.ok) { term.writeln(`\x1b[31mConnection failed: ${r.error}\x1b[0m`); leafState(t, 'dead'); setStatus('Failed: ' + r.error); return; }
+  term.writeln(`\x1b[36mConnecting to ${label}${cfg.jump ? ' via jump host ' + ((sessions.find(s => s.id === cfg.jump) || {}).name || '?') : ''} ...\x1b[0m`);
+  await startSession(t);
+}
+// ---------- connecting, jump hosts, auto-reconnect ----------
+async function jumpChain(cfg) {
+  const hops = []; let cur = cfg; const seen = new Set([cfg.id].filter(Boolean));
+  while (cur.jump) {
+    const j = sessions.find(s => s.id === cur.jump);
+    if (!j) throw new Error('the saved jump host session no longer exists. Edit this session and pick another.');
+    if (seen.has(j.id) || hops.length >= 5) throw new Error('jump hosts form a loop or are more than 5 hops deep');
+    seen.add(j.id); hops.unshift({ name: j.name, host: j.host, port: j.port, username: j.username, authType: j.authType, password: j.password, keyPath: j.keyPath, passphrase: j.passphrase }); cur = j;
+  }
+  return hops;
+}
+async function startSession(t) {
+  const { term, cfg, id } = t, type = cfg.type || 'ssh';
+  try { t.fit.fit(); } catch {}
+  let jumps = [];
+  if (type === 'ssh' && cfg.jump) { try { jumps = await jumpChain(cfg); } catch (e) { term.writeln(`\x1b[31mConnection failed: ${e.message}\x1b[0m`); leafState(t, 'dead'); setStatus('Failed: ' + e.message); return false; } }
+  const r = await api.ssh.connect(id, { ...cfg, jumps, cols: term.cols, rows: term.rows, monitor: type === 'ssh' && monitorOn, follow: type === 'ssh' && followOn });
+  if (!tabs.has(id)) { if (r.ok) api.ssh.close(id); return false; }
+  if (!r.ok) { term.writeln(`\x1b[31mConnection failed: ${r.error}\x1b[0m`); leafState(t, 'dead'); setStatus('Failed: ' + r.error); return false; }
   leafState(t, 'live'); setStatus(`Connected: ${cfg.name || cfg.host || type}`);
   if (cfg.startup && type === 'ssh') api.ssh.write(id, toBin(cfg.startup + '\n'));
-  term.focus();
+  term.focus(); return true;
 }
+const RETRY_SECS = [2, 3, 5, 8, 13, 20, 30, 30];
+async function autoReconnect(t) {
+  if (t.arBusy) return; t.arBusy = true; t.arCancel = false;
+  const term = t.term;
+  for (let i = 0; i < RETRY_SECS.length; i++) {
+    for (let s = RETRY_SECS[i]; s > 0; s--) {
+      if (!tabs.has(t.id)) return;
+      if (t.arCancel) { t.arBusy = false; term.write('\r\x1b[K'); term.writeln('\x1b[33m[auto-reconnect cancelled — right-click the pane header to reconnect]\x1b[0m'); return; }
+      term.write(`\r\x1b[33m[connection lost — reconnecting in ${s}s (attempt ${i + 1}/${RETRY_SECS.length}) — press any key to cancel]\x1b[0m\x1b[K`);
+      await sleep(1000);
+    }
+    if (!tabs.has(t.id)) return;
+    term.write('\r\x1b[K'); term.writeln('\x1b[36mReconnecting …\x1b[0m');
+    if (await startSession(t)) { t.arBusy = false; term.writeln('\x1b[32m[reconnected]\x1b[0m'); return; }
+    if (!tabs.has(t.id)) return;
+  }
+  t.arBusy = false; term.writeln('\x1b[31m[gave up after ' + RETRY_SECS.length + ' attempts — right-click the pane header to reconnect]\x1b[0m');
+}
+
 
 // ---------- RDP (Microsoft RDP engine hosted by rdphost.exe, docked over this pane) ----------
 let overlayOn = false, lastRdpSig = {};
@@ -444,8 +487,61 @@ function setFollow(on) {
 }
 function followTo(t, p) { if (!followOn || !t || !t.sftpEl || p === t.cwd) return; sftpGo(t, p); }
 api.cwd.onData((id, p) => followTo(tabs.get(id), p));
-api.ssh.onData((id, d) => { const t = tabs.get(id); if (t && t.term) t.term.write(fromBin(d)); });
-api.ssh.onClosed(id => { const t = tabs.get(id); if (t && !t.term) { leafState(t, 'dead'); setStatus('Connection closed: ' + (t.cfg.name || t.cfg.host)); } else if (t) { leafState(t, 'dead'); t.term.writeln('\r\n\x1b[33m[Session closed — right-click the tab/pane header to reconnect]\x1b[0m'); } });
+// ---------- terminal colour palettes + syntax highlighting ----------
+// ---------- built-in terminal palette + always-on syntax highlighting ----------
+const TERM_THEME = {
+  background: '#000000', foreground: '#d6deeb', cursor: '#00e5ff', selectionBackground: '#1f3a6e',
+  black: '#000000', red: '#ff4d6d', green: '#2dff8a', yellow: '#ffd166', blue: '#4d9dff', magenta: '#c678ff', cyan: '#00e5ff', white: '#d6deeb',
+  brightBlack: '#4a5268', brightRed: '#ff7a93', brightGreen: '#6dffad', brightYellow: '#ffe08a', brightBlue: '#7ab6ff', brightMagenta: '#d9a8ff', brightCyan: '#6ff3ff', brightWhite: '#ffffff'
+};
+// Highlighting works on the decoded text of each chunk, outside escape sequences, and only where the server has not set its own colour.
+const ESC_SPLIT = /(\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()#][0-9A-Za-z]|\x1b[=>78DEHMNOc])/;
+const HL_RE = new RegExp([
+  '(?<mac>\\b(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\\b)',
+  '(?<ip6>\\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\\b|(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?(?:\\/\\d{1,3})?(?![0-9a-fA-F:]))',
+  '(?<ip4>\\b(?:\\d{1,3}\\.){3}\\d{1,3}(?:\\/\\d{1,2})?\\b)',
+  '(?<url>https?:\\/\\/[^\\s\\x1b]+)',
+  '(?<date>\\b\\d{4}-\\d{2}-\\d{2}(?:[T ]\\d{2}:\\d{2}:\\d{2})?\\b|\\b\\d{2}:\\d{2}:\\d{2}\\b)',
+  '(?<bad>\\b(?:ERROR|FATAL|CRITICAL|FAILED|FAILURE|Failed|failed|Error|error|denied|Denied|refused|unreachable|DOWN|NO-CARRIER|dead|inactive|timed out|Timeout|timeout|Permission denied|No such file or directory)\\b)',
+  '(?<warn>\\b(?:WARN|WARNING|Warning|warning|UNKNOWN|deprecated|DEPRECATED)\\b)',
+  '(?<good>\\b(?:OK|SUCCESS|Success|success|UP|active|running|enabled|started|PASSED|passed|Connected|connected|done)\\b)',
+  '(?<info>\\[(?:INFO|NOTICE|DEBUG|TRACE)\\])'
+].join('|'), 'g');
+const HL_SGR = { mac: '\x1b[1;35m', ip6: '\x1b[35m', ip4: '\x1b[35m', url: '\x1b[4;34m', date: '\x1b[36m', bad: '\x1b[31m', warn: '\x1b[33m', good: '\x1b[32m', info: '\x1b[36m' };
+const HL_END = '\x1b[0m';
+function paintText(text) {
+  return text.replace(HL_RE, (...a) => { const g = a[a.length - 1]; for (const k in g) if (g[k] !== undefined) return HL_SGR[k] + a[0] + (k === 'mac' || k === 'url' ? HL_END : '\x1b[39m'); return a[0]; });
+}
+// Track what the server is doing so we leave coloured text and full-screen programs (vim, htop, less) alone.
+function sgrState(t, params) {
+  const p = params === '' ? ['0'] : params.split(';');
+  for (let i = 0; i < p.length; i++) { const n = Number(p[i]); if (n === 0 || n === 39) t.hlColored = false; else if ((n >= 30 && n <= 37) || (n >= 90 && n <= 97)) t.hlColored = true; else if (n === 38) { t.hlColored = true; break; } }
+}
+function highlight(t, text) {
+  const parts = text.split(ESC_SPLIT); let out = '';
+  for (let i = 0; i < parts.length; i++) {
+    const s = parts[i]; if (!s) continue;
+    if (i % 2) {
+      let m;
+      if ((m = /^\x1b\[([0-9;]*)m$/.exec(s))) sgrState(t, m[1]);
+      else if ((m = /^\x1b\[\?(?:1049|1047|47)([hl])$/.exec(s))) t.hlAlt = m[1] === 'h';
+      out += s;
+    } else out += (t.hlColored || t.hlAlt) ? s : paintText(s);
+  }
+  return out;
+}
+function flushHl(t) { if (t.hlTimer) { clearTimeout(t.hlTimer); t.hlTimer = null; } if (t.hlCarry) { const c = t.hlCarry; t.hlCarry = ''; try { t.term.write(highlight(t, c)); } catch {} } }
+function writeOutput(t, binStr) {
+  t.dec = t.dec || new TextDecoder('utf-8');
+  let data = (t.hlCarry || '') + t.dec.decode(fromBin(binStr), { stream: true }); t.hlCarry = '';
+  if (t.hlTimer) { clearTimeout(t.hlTimer); t.hlTimer = null; }
+  // keep an unfinished trailing token / escape sequence for the next chunk so it is not split in the middle
+  const tail = /(?:\x1b(?:\[[0-9;?]*[ -\/]*)?|(?<!\x1b\[[0-9;?]*)[A-Za-z0-9:.\/_\-]{1,48})$/.exec(data);
+  if (tail) { t.hlCarry = tail[0]; data = data.slice(0, tail.index); t.hlTimer = setTimeout(() => flushHl(t), 25); }
+  if (data) t.term.write(highlight(t, data));
+}
+api.ssh.onData((id, d) => { const t = tabs.get(id); if (t && t.term) writeOutput(t, d); });
+api.ssh.onClosed((id, unexpected) => { const t = tabs.get(id); if (t && !t.term) { leafState(t, 'dead'); setStatus('Connection closed: ' + (t.cfg.name || t.cfg.host)); } else if (t && unexpected && t.cfg.type === 'ssh' && t.cfg.autoReconnect !== false) { leafState(t, 'dead'); t.term.writeln('\r\n\x1b[31m[connection lost]\x1b[0m'); autoReconnect(t); } else if (t) { leafState(t, 'dead'); t.term.writeln('\r\n\x1b[33m[Session closed — right-click the tab/pane header to reconnect]\x1b[0m'); } });
 api.ssh.onSftpReady(id => { const t = tabs.get(id); if (t) sftpGo(t, '.'); });
 
 // ---------- split ----------
