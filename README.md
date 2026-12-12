@@ -10,6 +10,7 @@
 |---|---|
 | **Sessions** | Saved sessions in folders, quick-connect filter, duplicate / import / export, **passwords and key passphrases saved encrypted**, live online/offline dot on every session |
 | **SSH** | Password, private key (+ passphrase) or OpenSSH agent login · keep-alive · startup command · local port forwarding · host-key verification (trust on first use, changed keys refused) |
+| **Remote monitoring** | Live bar under every SSH terminal: host name, CPU % + graph, RAM, network up/down, uptime, user, disk usage per mount (Linux servers, read-only, nothing installed on the server). Toggle with the **Monitor** button |
 | **SFTP** | Side panel in every SSH tab: browse, upload/download files and folders, drag-and-drop from Explorer, rename, delete, new folder |
 | **Other protocols** | Telnet · Mosh (through WSL) · **RDP in a tab** (Microsoft's own RDP engine, so NLA, clipboard, audio and dynamic resolution work) · VNC (built-in, with clipboard) · FTP / explicit FTPS · Amazon S3 and S3-compatible (MinIO, Wasabi, R2…) · Serial (COM) · WSL · local PowerShell |
 | **Workspace** | Tabs, **split panes** (mix any session types, draggable dividers), **MultiExec** (type once, send to all), **macros** (record / edit / replay with `{{sleep:ms}}`), find in scrollback, font zoom |

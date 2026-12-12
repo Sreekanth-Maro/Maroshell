@@ -168,11 +168,64 @@ function knownHostsCheck(host, port, hash) {
 }
 ipcMain.handle('hosts:forget', (_e, host, port) => { try { const kh = readJson('known_hosts.json', {}); delete kh[`${host}:${port}`]; writeJson('known_hosts.json', kh); } catch {} });
 
+// ---------- remote monitoring (like MobaXterm's bottom bar): one small read-only command over a second SSH channel ----------
+const MON_CMD = [
+  '[ -r /proc/stat ] || { echo UNSUPPORTED; exit 0; }',
+  'echo "H:$(hostname 2>/dev/null)"',
+  'echo "U:$(cut -d. -f1 /proc/uptime)"',
+  "sed -n 's/^cpu  */C:/p' /proc/stat",
+  `awk '/^(MemTotal|MemAvailable|MemFree|Buffers|Cached):/{print "M:"$1" "$2}' /proc/meminfo`,
+  `awk 'NR>2{sub(":"," ");if($1!="lo"){r+=$2;t+=$10}}END{print "N:"r+0" "t+0}' /proc/net/dev`,
+  'echo "S:$(id -un 2>/dev/null) $(who 2>/dev/null | grep -c "^$(id -un 2>/dev/null) ")"',
+  `df -P -k 2>/dev/null | awk 'NR>1 && $1 ~ /^\\/dev\\// && $1 !~ /loop/ {print "D:"$6" "$5" "$3" "$2" "$1}'`
+].join('\n');
+function parseMon(out, st) {
+  if (/UNSUPPORTED/.test(out)) return { unsupported: true };
+  const r = { disks: [] }; const mem = {}; const now = Date.now(); let seen = 0;
+  for (const line of out.split('\n')) {
+    const k = line[0], v = line.slice(2).trim(); if (line[1] !== ':') continue; seen++;
+    if (k === 'H') r.host = v;
+    else if (k === 'U') r.uptime = Number(v) || 0;
+    else if (k === 'C') { const n = v.split(/\s+/).map(Number); const idle = (n[3] || 0) + (n[4] || 0), total = n.reduce((x, y) => x + (y || 0), 0);
+      if (st.cpu) { const dt = total - st.cpu.total, di = idle - st.cpu.idle; if (dt > 0) r.cpu = Math.max(0, Math.min(100, Math.round(100 * (1 - di / dt)))); }
+      st.cpu = { total, idle }; }
+    else if (k === 'M') { const [name, kb] = v.split(/\s+/); mem[name.replace(':', '')] = Number(kb) * 1024; }
+    else if (k === 'N') { const [rx, tx] = v.split(/\s+/).map(Number);
+      if (st.net && now > st.net.t) { const s = (now - st.net.t) / 1000; r.down = Math.max(0, (rx - st.net.rx) * 8 / 1e6 / s); r.up = Math.max(0, (tx - st.net.tx) * 8 / 1e6 / s); }
+      st.net = { rx, tx, t: now }; }
+    else if (k === 'S') { const [user, n] = v.split(/\s+/); r.user = user; r.sessions = Number(n) || 0; }
+    else if (k === 'D') { const [mnt, pct, used, total, dev] = v.split(/\s+/); if (dev && r.disks.some(x => x.dev === dev)) continue; r.disks.push({ dev, mnt, pct: parseInt(pct, 10) || 0, used: Number(used) * 1024, total: Number(total) * 1024 }); }
+  }
+  if (!seen) return null; // nothing recognisable (error output, restricted shell): show nothing rather than an empty bar
+  if (mem.MemTotal) { const avail = mem.MemAvailable != null ? mem.MemAvailable : (mem.MemFree || 0) + (mem.Buffers || 0) + (mem.Cached || 0); r.memTotal = mem.MemTotal; r.memUsed = Math.max(0, mem.MemTotal - avail); }
+  return r;
+}
+function startMonitor(entry, tabId) {
+  if (entry.mon) return;
+  const st = { cpu: null, net: null, busy: false, fails: 0 };
+  const tick = () => {
+    if (st.busy || !entry.mon) return; st.busy = true;
+    let out = '', finished = false; const fin = () => { if (!finished) { finished = true; st.busy = false; } };
+    try {
+      entry.client.exec(MON_CMD, (err, ch) => {
+        if (err) { fin(); if (++st.fails >= 3) stopMonitor(entry); return; }
+        ch.on('data', d => { if (out.length < 20000) out += d; }); ch.stderr.on('data', () => {});
+        ch.on('close', () => { fin(); const r = parseMon(out, st); if (!r) return; st.fails = 0;
+          if (r.unsupported) { send('mon:data', tabId, r); stopMonitor(entry); } else send('mon:data', tabId, r); });
+      });
+    } catch { fin(); }
+    setTimeout(fin, 8000); // never let one stuck command block monitoring forever
+  };
+  entry.mon = setInterval(tick, 3000); tick();
+}
+function stopMonitor(entry) { if (entry.mon) { clearInterval(entry.mon); entry.mon = null; } }
+ipcMain.on('mon:set', (_e, id, on) => { const c = conns.get(id); if (c && c.kind === 'ssh') on ? startMonitor(c, id) : stopMonitor(c); });
+
 function connectSsh(tabId, cfg, resolve) {
   const client = new Client();
   const entry = { kind: 'ssh', client, stream: null, sftp: null, servers: [],
     write: b => entry.stream && entry.stream.write(b), resize: (c, r) => entry.stream && entry.stream.setWindow(r, c, 0, 0),
-    close: () => { entry.servers.forEach(s => s.close()); try { client.end(); } catch {} setTimeout(() => { try { client.destroy(); } catch {} }, 1500); } };
+    close: () => { stopMonitor(entry); entry.servers.forEach(s => s.close()); try { client.end(); } catch {} setTimeout(() => { try { client.destroy(); } catch {} }, 1500); } };
   conns.set(tabId, entry);
   let done = false, hostMismatch = false, khBroken = false;
   const fail = msg => { if (!done) { done = true; conns.delete(tabId); try { client.end(); } catch {} resolve({ ok: false, error: msg }); } };
@@ -186,12 +239,13 @@ function connectSsh(tabId, cfg, resolve) {
       stream.stderr.on('data', d => send('ssh:data', tabId, d.toString('binary')));
       stream.on('close', () => client.end());
       resolve({ ok: true });
+      if (cfg.monitor) startMonitor(entry, tabId);
       for (const t of cfg.tunnels || []) startTunnel(entry, tabId, t);
     });
     client.sftp((err, sftp) => { if (!err) { entry.files = sftpFiles(sftp); send('sftp:ready', tabId); } });
   });
   client.on('error', e => { if (!done) fail(khBroken ? 'known_hosts.json could not be read, so the server identity cannot be verified. Delete that file in the MaroShell data folder to reset trust, then reconnect.' : hostMismatch ? 'HOST KEY CHANGED for this server (possible man-in-the-middle). If the server was reinstalled, right-click the session > Forget host key.' : e.message); else outText(tabId, `\r\n\x1b[31m[connection error: ${e.message}]\x1b[0m\r\n`); });
-  client.on('close', () => { entry.servers.forEach(s => s.close()); fail('Connection closed before it was established'); conns.delete(tabId); send('ssh:closed', tabId); });
+  client.on('close', () => { stopMonitor(entry); entry.servers.forEach(s => s.close()); fail('Connection closed before it was established'); conns.delete(tabId); send('ssh:closed', tabId); });
 
   const opts = {
     host: cfg.host, port: Number(cfg.port) || 22, username: cfg.username, readyTimeout: 20000, keepaliveInterval: 15000, tryKeyboard: true,

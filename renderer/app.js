@@ -243,11 +243,12 @@ async function connect(cfg, splitDir) {
     : type === 'rdp' ? '<div class="rdp"><div class="rdpmsg"></div></div>'
     : FILEONLY.includes(type) ? panel('full')
     : panel(type === 'ssh' && !parent ? '' : 'collapsed') + '<div class="term"></div>';
-  el.innerHTML = `<div class="lhead"><span class="dot"></span><span class="lt"></span><span class="lx" title="Close pane">✕</span></div><div class="lbody">${body}</div>`;
+  const monHtml = type === 'ssh' ? '<div class="mon hidden"></div>' : '';
+  el.innerHTML = `<div class="lhead"><span class="dot"></span><span class="lt"></span><span class="lx" title="Close pane">✕</span></div><div class="lbody">${body}</div>${monHtml}`;
   el.querySelector('.lt').textContent = `${(type).toUpperCase()} · ${cfg.name || cfg.host}`;
   if (parent) placeSplit(parent.el, el, splitDir); else ws.pane.appendChild(el);
 
-  const t = { id, cfg, ws, el, live: false, cwd: '.', sel: [], sftpEl: el.querySelector('.sftp') };
+  const t = { id, cfg, ws, el, live: false, cwd: '.', sel: [], sftpEl: el.querySelector('.sftp'), monEl: el.querySelector('.mon'), monHist: [] };
   tabs.set(id, t); ws.leaves.add(t);
   el.addEventListener('mousedown', () => { if (activeId !== id) setFocus(t); }, true);
   el.querySelector('.lx').onclick = () => closeLeaf(t);
@@ -294,7 +295,7 @@ async function connect(cfg, splitDir) {
   const label = type === 'local' ? 'local shell' : type === 'wsl' ? 'WSL ' + (cfg.distro || '(default)') : `${cfg.username ? cfg.username + '@' : ''}${cfg.host}:${cfg.port} (${type})`;
   term.writeln(`\x1b[36mConnecting to ${label} ...\x1b[0m`);
   try { fit.fit(); } catch {}
-  const r = await api.ssh.connect(id, { ...cfg, cols: term.cols, rows: term.rows });
+  const r = await api.ssh.connect(id, { ...cfg, cols: term.cols, rows: term.rows, monitor: type === 'ssh' && monitorOn });
   if (!tabs.has(id)) { if (r.ok) api.ssh.close(id); return; }
   if (!r.ok) { term.writeln(`\x1b[31mConnection failed: ${r.error}\x1b[0m`); leafState(t, 'dead'); setStatus('Failed: ' + r.error); return; }
   leafState(t, 'live'); setStatus(`Connected: ${cfg.name || cfg.host || type}`);
@@ -397,6 +398,38 @@ function removeWs(ws) {
 function closeWs(ws) { [...ws.leaves].forEach(l => closeLeaf(l, true)); removeWs(ws); }
 const closeTab = id => { const t = tabs.get(id); if (t) closeLeaf(t); };
 
+// ---------- remote monitoring bar ----------
+let monitorOn = localStorage.getItem('monitor') !== '0';
+const fmtB = n => n >= 1073741824 ? (n / 1073741824).toFixed(2) + ' GB' : (n / 1048576).toFixed(0) + ' MB';
+const fmtUp = s => s >= 86400 ? Math.floor(s / 86400) + ' days' : s >= 3600 ? Math.floor(s / 3600) + ' hours' : Math.max(1, Math.floor(s / 60)) + ' min';
+const fmtRate = v => (v >= 100 ? v.toFixed(0) : v.toFixed(2)) + ' Mb/s';
+function monItem(cls, label, title) { const d = document.createElement('span'); d.className = 'mi ' + cls; if (title) d.title = title; const l = document.createElement('span'); l.className = 'ml'; l.textContent = label; d.appendChild(l); return d; }
+function renderMon(t, m) {
+  const bar = t.monEl; if (!bar) return;
+  if (m.unsupported) { bar.textContent = 'Monitoring needs a Linux server (/proc)'; bar.classList.remove('hidden'); bar.classList.add('na'); return; }
+  bar.classList.remove('na');
+  if (m.cpu != null) { t.monHist.push(m.cpu); if (t.monHist.length > 40) t.monHist.shift(); }
+  bar.textContent = '';
+  if (m.host) bar.appendChild(monItem('host', '🖥 ' + m.host, 'Host name'));
+  if (m.cpu != null) { const it = monItem('cpu', 'CPU ' + m.cpu + '%', 'CPU usage'); const cv = document.createElement('canvas'); cv.width = 60; cv.height = 14; it.appendChild(cv);
+    const g = cv.getContext('2d'); const hs = t.monHist; g.fillStyle = '#2dff8a'; hs.forEach((v, i) => { const hgt = Math.max(1, Math.round(v / 100 * 14)); g.fillRect(60 - (hs.length - i) * 1.5, 14 - hgt, 1.2, hgt); });
+    it.classList.add(m.cpu >= 90 ? 'hot' : m.cpu >= 70 ? 'warn' : 'ok'); bar.appendChild(it); }
+  if (m.memTotal) { const pct = Math.round(m.memUsed / m.memTotal * 100); const it = monItem('mem', 'RAM ' + fmtB(m.memUsed) + ' / ' + fmtB(m.memTotal), 'Memory in use (excludes cache): ' + pct + '%');
+    const b = document.createElement('span'); b.className = 'mbar'; const f = document.createElement('i'); f.style.width = pct + '%'; b.appendChild(f); it.appendChild(b); it.classList.add(pct >= 90 ? 'hot' : pct >= 75 ? 'warn' : 'ok'); bar.appendChild(it); }
+  if (m.up != null) { bar.appendChild(monItem('net', '⬆ ' + fmtRate(m.up), 'Network upload (all interfaces)')); bar.appendChild(monItem('net', '⬇ ' + fmtRate(m.down), 'Network download (all interfaces)')); }
+  if (m.uptime != null) bar.appendChild(monItem('up', '⏱ ' + fmtUp(m.uptime), 'Uptime'));
+  if (m.user) bar.appendChild(monItem('usr', '👤 ' + m.user + (m.sessions > 1 ? ' (x' + m.sessions + ')' : ''), 'Logged-in user and number of sessions'));
+  for (const d of m.disks.slice(0, 4)) { const it = monItem('dsk', d.mnt + ': ' + d.pct + '%', d.mnt + ' — ' + fmtB(d.used) + ' of ' + fmtB(d.total)); it.classList.add(d.pct >= 95 ? 'hot' : d.pct >= 85 ? 'warn' : 'ok'); bar.appendChild(it); }
+  bar.classList.remove('hidden');
+}
+api.mon.onData((id, m) => { const t = tabs.get(id); if (t && monitorOn) renderMon(t, m); });
+function setMonitor(on) {
+  monitorOn = on; localStorage.setItem('monitor', on ? '1' : '0'); $('btnMon').classList.toggle('on', on);
+  for (const t of tabs.values()) { if (t.cfg.type !== 'ssh' || !t.monEl) continue; if (!on) t.monEl.classList.add('hidden'); if (t.live) api.mon.set(t.id, on); }
+  setTimeout(() => { for (const t of tabs.values()) try { t.fit?.fit(); } catch {} }, 60);
+  setStatus(on ? 'Remote monitoring on' : 'Remote monitoring off');
+}
+$('btnMon').onclick = () => setMonitor(!monitorOn); $('btnMon').classList.toggle('on', monitorOn);
 api.ssh.onData((id, d) => { const t = tabs.get(id); if (t && t.term) t.term.write(fromBin(d)); });
 api.ssh.onClosed(id => { const t = tabs.get(id); if (t && !t.term) { leafState(t, 'dead'); setStatus('Connection closed: ' + (t.cfg.name || t.cfg.host)); } else if (t) { leafState(t, 'dead'); t.term.writeln('\r\n\x1b[33m[Session closed — right-click the tab/pane header to reconnect]\x1b[0m'); } });
 api.ssh.onSftpReady(id => { const t = tabs.get(id); if (t) sftpGo(t, '.'); });

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+**Remote monitoring bar** (like MobaXterm): every SSH pane shows a live status bar under the terminal with host name, CPU % with a mini graph, RAM used / total, network upload and download (Mb/s), uptime, logged-in user (xN sessions) and disk usage per mount. Colours turn amber / red when CPU or RAM is high or a disk is nearly full. Toggle it with the new **Monitor** toolbar button (remembered across restarts). Works on Linux servers; other systems show a short "needs Linux" note.
+It reads `/proc` through a second SSH channel every 3 seconds, read-only, nothing is installed on the server, and it stops automatically when you turn it off or close the tab.
+
 ## 1.1.1
 Removed the "N/M sessions online" counter from the status bar (the coloured dots on each session still show status).
 
