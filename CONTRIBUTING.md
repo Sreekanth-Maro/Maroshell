@@ -29,3 +29,7 @@ Requires Node 20+ . Native modules (`node-pty`, `serialport`) ship Windows prebu
 - Never log or commit credentials. Don't add telemetry.
 - Test against a real or mock server before opening a PR and say what you tested.
 - By contributing you agree your work is released under the project license (MIT + Commons Clause, see `LICENSE`).
+
+## Releasing (maintainers)
+
+Releases are automatic. Bump `"version"` in `package.json`, commit and push to `main`. The GitHub Actions workflow builds the installer and, if `v<version>` has no release yet, creates that tag and a GitHub Release with `MaroShell-Setup-<version>.exe` and `SHA256SUMS.txt`. A version containing `-` (for example `1.1.0-beta.1`) is published as a pre-release. Pushes that don't change the version only build.

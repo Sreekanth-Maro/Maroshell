@@ -55,3 +55,7 @@ MaroShell is © MaroConnect and released under the [MIT License with the Commons
 This makes MaroShell *source-available* rather than "open source" in the Open Source Initiative's strict sense, because the OSI definition does not allow restrictions on selling.
 
 Third-party components keep their own licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Not affiliated with Mobatek / MobaXterm.
+
+## Update notice
+
+On start, MaroShell makes one request to the GitHub Releases API to see whether a newer stable version exists, and shows a link in the status bar if so. Nothing is downloaded or installed automatically and no data about you is sent. To turn it off, run `localStorage.setItem('noUpdateCheck','1')` in the developer console (Ctrl+Shift+I), or block `api.github.com`.

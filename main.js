@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, clipboard, safeStorage, Menu, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, clipboard, safeStorage, Menu, screen, shell, net: enet } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
@@ -115,6 +115,19 @@ function probe(host, port, timeout = 2500) {
   });
 }
 ipcMain.handle('app:version', () => app.getVersion());
+// Update check: asks GitHub for the newest stable release. Nothing is sent but the request itself; no auto-download.
+const REPO = 'Sreekanth-Maro/Maroshell';
+const semver = v => String(v).replace(/^v/, '').split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
+const isNewer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+ipcMain.handle('update:check', async () => {
+  try {
+    const r = await enet.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { 'User-Agent': 'MaroShell', Accept: 'application/vnd.github+json' } });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j.tag_name && isNewer(j.tag_name, app.getVersion()) ? { version: j.tag_name.replace(/^v/, ''), url: j.html_url } : null;
+  } catch { return null; }
+});
+ipcMain.handle('update:open', (_e, url) => { if (typeof url === 'string' && url.startsWith(`https://github.com/${REPO}/`)) shell.openExternal(url); });
 ipcMain.handle('net:check', async (_e, targets) => {
   const out = {};
   await Promise.all(targets.map(async t => { out[t.id] = await probe(t.host, t.port); }));

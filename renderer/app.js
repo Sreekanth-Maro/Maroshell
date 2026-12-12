@@ -544,3 +544,9 @@ document.addEventListener('keydown', e => {
 window.addEventListener('resize', () => { for (const t of tabs.values()) try { t.fit?.fit(); } catch {} });
 loadSessions();
 window.api.version().then(v => { $('sver').textContent = 'v' + v; });
+// Update notice (set localStorage 'noUpdateCheck' = '1' to turn it off)
+if (localStorage.getItem('noUpdateCheck') !== '1') setTimeout(() => window.api.update.check().then(u => {
+  if (!u) return;
+  const a = $('supd'); a.textContent = `⬆ MaroShell ${u.version} available — click to download`; a.classList.remove('hidden');
+  a.onclick = e => { e.preventDefault(); window.api.update.open(u.url); };
+}), 4000);
