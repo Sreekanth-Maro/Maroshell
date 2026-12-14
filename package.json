@@ -1,6 +1,6 @@
 {
   "name": "maroshell",
-  "version": "2.3.2",
+  "version": "2.4.0",
   "description": "MaroShell - SSH, SFTP, VNC, RDP and local terminal client for Windows and Linux",
   "main": "main.js",
   "author": "MaroConnect",
@@ -56,6 +56,12 @@
       "output": "dist"
     },
     "linux": {
+      "extraResources": [
+        {
+          "from": "build/freerdp",
+          "to": "freerdp"
+        }
+      ],
       "target": [
         "AppImage",
         "deb"
@@ -75,11 +81,6 @@
           "Keywords": "ssh;sftp;rdp;vnc;terminal;"
         }
       }
-    },
-    "deb": {
-      "recommends": [
-        "freerdp2-x11 | freerdp3-x11"
-      ]
     }
   },
   "dependencies": {
@@ -116,5 +117,10 @@
     "wsl",
     "electron",
     "mobaxterm-alternative"
-  ]
+  ],
+  "homepage": "https://github.com/Sreekanth-Maro/Maroshell",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sreekanth-Maro/Maroshell.git"
+  }
 }

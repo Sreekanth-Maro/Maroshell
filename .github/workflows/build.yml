@@ -32,18 +32,23 @@ jobs:
       - name: System packages (virtual display + Electron runtime libraries)
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb libgbm1 libnss3 libxss1 libxtst6 libxkbfile1 libsecret-1-0 libnotify4
+          sudo apt-get install -y xvfb libgbm1 libnss3 libxss1 libxtst6 libxkbfile1 libsecret-1-0 libnotify4 freerdp3-x11
           sudo apt-get install -y libasound2t64 || sudo apt-get install -y libasound2
       - run: npm ci            # compiles node-pty for Linux (needs python3, make, g++: all present on the runner)
+      - name: Bundle FreeRDP (the app ships its own RDP client, so nothing needs installing)
+        run: sh tools/bundle-freerdp.sh
       - run: npm run dist:linux
       - name: Smoke test (unpacked app under a virtual display)
         run: xvfb-run -a node tools/smoke.js dist/linux-unpacked/maroshell --no-sandbox --disable-gpu
+      - name: Smoke test (the FreeRDP that ships inside the app)
+        run: SMOKE_BUNDLED=1 xvfb-run -a node tools/smoke.js dist/linux-unpacked/maroshell --no-sandbox --disable-gpu
       - name: Smoke test (the AppImage itself, extracted so no FUSE is needed)
         continue-on-error: true
         run: |
           APP=$(ls dist/MaroShell-*-linux-x64.AppImage)
           chmod +x "$APP"
           APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node tools/smoke.js "$APP"
+          SMOKE_BUNDLED=1 APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node tools/smoke.js "$APP"
       - uses: actions/upload-artifact@v4
         with:
           name: linux

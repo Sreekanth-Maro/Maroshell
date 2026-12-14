@@ -9,3 +9,5 @@ sessions.json
 known_hosts.json
 .env
 build/rdphost.exe
+# generated on Linux by tools/bundle-freerdp.sh (about 70 MB)
+build/freerdp/

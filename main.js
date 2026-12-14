@@ -606,16 +606,24 @@ ipcMain.handle('rdp:install-freerdp', () => new Promise(resolve => {
   let out = ''; const c = spawn(pk, [plan.pm, ...plan.args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   c.stdout.on('data', d => out = (out + d).slice(-1500)); c.stderr.on('data', d => out = (out + d).slice(-1500));
   c.on('error', e => resolve({ ok: false, error: e.message }));
-  c.on('exit', code => resolve(code === 0 && P.findExe(P.FREERDP_BINS, env.PATH) ? { ok: true } : { ok: false, error: code === 126 || code === 127 ? 'Permission was not granted.' : 'Install did not finish (code ' + code + '). ' + out.trim().split('\n').slice(-2).join(' ') }));
+  c.on('exit', code => resolve(code === 0 && freerdpBin(env) ? { ok: true } : { ok: false, error: code === 126 || code === 127 ? 'Permission was not granted.' : 'Install did not finish (code ' + code + '). ' + out.trim().split('\n').slice(-2).join(' ') }));
 }));
+// The AppImage and .deb carry their own FreeRDP (resources/freerdp: the client plus its libraries); a system FreeRDP is the fallback.
+function freerdpBin(base) {
+  if (!process.env.MARO_NO_BUNDLED_FREERDP) {
+    const dir = app.isPackaged ? path.join(process.resourcesPath, 'freerdp') : path.join(__dirname, 'build', 'freerdp'), b = path.join(dir, 'bin', 'xfreerdp3');
+    if (fs.existsSync(b)) return { bin: b, bundled: true, env: { ...base, LD_LIBRARY_PATH: path.join(dir, 'lib') + (base.LD_LIBRARY_PATH ? ':' + base.LD_LIBRARY_PATH : '') } };
+  }
+  const bin = P.findExe(P.FREERDP_BINS, base.PATH); return bin ? { bin, bundled: false, env: base } : null;
+}
 function startFreerdp(id, cfg, rect) {
-  const env = P.cleanEnv(), bin = P.findExe(P.FREERDP_BINS, env.PATH);
-  if (!bin) { const plan = freerdpPlan(); return { ok: false, missing: true, canInstall: !!plan && !!P.findExe(['pkexec'], env.PATH), hint: plan ? plan.shown : 'install the FreeRDP package for your distribution', error: 'RDP on Linux needs FreeRDP, which is not installed on this computer.' }; }
+  const fr = freerdpBin(P.cleanEnv()), env = fr && fr.env, bin = fr && fr.bin;
+  if (!bin) { const plan = freerdpPlan(); return { ok: false, missing: true, canInstall: !!plan && !!P.findExe(['pkexec'], P.cleanEnv().PATH), hint: plan ? plan.shown : 'install the FreeRDP package for your distribution', error: 'RDP on Linux needs FreeRDP, which is not installed on this computer.' }; }
   const user = String(cfg.username || ''), pw = String(cfg.password || '');
   if (/[\r\n\0]/.test(user + pw)) return { ok: false, error: 'The user name or password contains a character RDP cannot use' };
   const sf = (win && screen.getDisplayMatching(win.getBounds()).scaleFactor) || 1;
   const args = P.freerdpArgs({ host: String(cfg.host), port: Number(cfg.port) || 3389, user, password: pw, title: 'MaroShell - ' + String(cfg.name || cfg.host).replace(/[\r\n]/g, ' '),
-    w: Math.max(800, Math.round((rect && rect.w || 1280) * sf)), h: Math.max(600, Math.round((rect && rect.h || 720) * sf)), major: P.freerdpMajor(bin, require('child_process').execFileSync) });
+    w: Math.max(800, Math.round((rect && rect.w || 1280) * sf)), h: Math.max(600, Math.round((rect && rect.h || 720) * sf)), major: P.freerdpMajor(bin, require('child_process').execFileSync, env) });
   const child = spawn(bin, ['/args-from:stdin'], { stdio: ['pipe', 'ignore', 'pipe'], env });
   child.stdin.on('error', () => {}); child.stdin.end(args.join('\n') + '\n');
   frdp.set(id, child); send('rdp:event', id, { ev: 'state', state: 'connecting' });

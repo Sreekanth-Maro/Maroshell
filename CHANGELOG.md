@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.0
+**Linux: RDP works out of the box.** The AppImage and the `.deb` now include their own FreeRDP (version 3.33), so there is nothing to install.
+- MaroShell uses the bundled FreeRDP first and falls back to one installed on the system. The "Install FreeRDP now" prompt only appears if the bundled copy is somehow missing.
+- Tested against a real RDP server (xrdp) in a clean Linux container with no FreeRDP installed: the encrypted connection, licensing, display, clipboard and audio channels all start.
+- The pipeline now tests the bundled FreeRDP on every Linux build.
+- Cost: the Linux downloads are about 35 MB larger (AppImage about 160 MB, `.deb` about 127 MB). They need glibc 2.34 or newer (Ubuntu 22.04+, Debian 12+, Fedora 35+).
+- Fixed: the "FreeRDP is missing" screen could fail with an error instead of showing the install hint.
+- The `.deb` no longer lists FreeRDP as a recommended package, since it carries its own.
+- FreeRDP and its libraries are listed in `THIRD_PARTY_NOTICES.md`.
+
 ## 2.3.2
 **Linux: one-click update now works for the `.deb` too.**
 - Before, only the AppImage could update itself; a `.deb` install just opened the GitHub page. Now **Update now** downloads the `.deb`, checks its SHA-256, installs it through the system's own password prompt (`pkexec` + `apt-get`) and restarts MaroShell.

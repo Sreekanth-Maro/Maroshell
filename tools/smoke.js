@@ -7,13 +7,14 @@ const WS = require('ws');
 const exe = process.argv[2]; if (!exe) { console.error('usage: node tools/smoke.js <executable> [args...]'); process.exit(2); }
 const extra = process.argv.slice(3), port = 9400 + Math.floor(Math.random() * 400);
 const want = require('../package.json').version, linux = process.platform === 'linux';
+const bundledMode = !!process.env.SMOKE_BUNDLED; // Linux: test the FreeRDP that ships inside the app instead of a stand-in
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'maro-smoke-')); fs.writeFileSync(path.join(prof, 'sessions.json'), '[]');
 const env = { ...process.env };
 let fakeDir = null, argsFile = null;
-if (linux) { // a stand-in FreeRDP so the RDP hand-off can be tested without a server
+if (linux && !bundledMode) { // a stand-in FreeRDP so the RDP hand-off can be tested without a server
   fakeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'maro-fakerdp-')); argsFile = path.join(fakeDir, 'args.txt');
   fs.writeFileSync(path.join(fakeDir, 'xfreerdp'), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "This is FreeRDP version 3.0.0"; exit 0; fi\ncat > "${argsFile}"\necho "argv: $*" > "${argsFile}.argv"\nsleep 8\n`, { mode: 0o755 });
-  env.PATH = fakeDir + ':' + (env.PATH || '');
+  env.PATH = fakeDir + ':' + (env.PATH || ''); env.MARO_NO_BUNDLED_FREERDP = '1';
 }
 const app = spawn(exe, [`--user-data-dir=${prof}`, `--remote-debugging-port=${port}`, ...extra], { stdio: 'ignore', env });
 let pass = 0, fail = 0; const ok = (n, c, x = '') => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + n + (x ? '  ' + x : '')); };
@@ -26,7 +27,7 @@ app.on('exit', c => { if (c) { console.log('app exited early with code', c); } }
   let page; for (let i = 0; i < 60 && !page; i++) { try { page = JSON.parse(await get(`http://127.0.0.1:${port}/json`)).find(x => x.type === 'page'); } catch {} if (!page) await sleep(500); }
   if (!page) { console.log('FAIL window never appeared'); return done(1); }
   const ws = new WS(page.webSocketDebuggerUrl); await new Promise(r => ws.on('open', r)); let id = 0;
-  const ev = expr => new Promise(res => { const n = ++id; const h = m => { const d = JSON.parse(m); if (d.id === n) { ws.off('message', h); res(d.result && d.result.result && d.result.result.value); } }; ws.on('message', h); ws.send(JSON.stringify({ id: n, method: 'Runtime.evaluate', params: { expression: expr, awaitPromise: true, returnByValue: true } })); });
+  const ev = expr => new Promise(res => { const n = ++id; const h = m => { const d = JSON.parse(m); if (d.id === n) { ws.off('message', h); if (d.result && d.result.exceptionDetails) { const x = d.result.exceptionDetails; console.log('EVAL ERROR:', (x.exception && x.exception.description) || x.text); } res(d.result && d.result.result && d.result.result.value); } }; ws.on('message', h); ws.send(JSON.stringify({ id: n, method: 'Runtime.evaluate', params: { expression: expr, awaitPromise: true, returnByValue: true } })); });
   await sleep(2500);
 
   ok('window loads with the bridge', await ev('typeof window.api === "object"'));
@@ -56,9 +57,19 @@ app.on('exit', c => { if (c) { console.log('app exited early with code', c); } }
   await ev('document.getElementById("updClose").click()');
 
   // RDP
-  await ev('window.__rdp = []; api.rdp.onEvent((i, e) => window.__rdp.push(e.state || e.ev)); 0');
-  const r = JSON.parse(await ev('api.rdp.start("smoke-rdp", { host: "rdp.test", port: 3389, username: "tester", password: "p@ss:w0rd", name: "Smoke" }, { x: 0, y: 0, w: 1000, h: 700 }).then(r => JSON.stringify(r))'));
-  if (linux) {
+  await ev(`window.__rdp = []; window.__rdpText = ""; api.rdp.onEvent((i, e) => { window.__rdp.push(e.state || e.ev); if (e.text) window.__rdpText = e.text; }); 0`);
+  const rdpHost = bundledMode ? '127.0.0.1' : 'rdp.test', rdpPort = bundledMode ? 1 : 3389;
+  const r = JSON.parse(await ev(`api.rdp.start("smoke-rdp", { host: "${rdpHost}", port: ${rdpPort}, username: "tester", password: "p@ss:w0rd", name: "Smoke" }, { x: 0, y: 0, w: 1000, h: 700 }).then(r => JSON.stringify(r))`));
+  if (linux && bundledMode) {
+    // the FreeRDP shipped inside the app must start and reach the network stage (nothing listens on port 1)
+    ok('RDP starts with the bundled FreeRDP', r.ok === true, JSON.stringify(r));
+    let st = ''; for (let i = 0; i < 40 && !/failed|disconnected/.test(st); i++) { await sleep(500); st = await ev('JSON.stringify(window.__rdp)'); }
+    const lastText = await ev('window.__rdpText || ""');
+    ok('bundled FreeRDP ran and reported a connection failure', /failed/.test(st), st + ' ' + lastText);
+    ok('it was not a missing-library or start-up failure', !/error while loading|cannot open shared object|Could not start|not installed/i.test(lastText), lastText);
+    const bin = path.join(path.dirname(exe), 'resources', 'freerdp', 'bin', 'xfreerdp3');
+    if (!/AppImage$/.test(exe)) ok('xfreerdp3 and its libraries are inside the app', fs.existsSync(bin) && fs.readdirSync(path.join(path.dirname(bin), '..', 'lib')).length > 20, bin);
+  } else if (linux) {
     ok('RDP hands off to FreeRDP', r.ok === true, JSON.stringify(r));
     await sleep(4500);
     ok('RDP reports connected', (await ev('JSON.stringify(window.__rdp)')).includes('connected'), await ev('JSON.stringify(window.__rdp)'));

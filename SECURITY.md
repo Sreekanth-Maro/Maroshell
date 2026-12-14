@@ -10,6 +10,7 @@ MaroShell stores credentials and opens network connections, so security reports 
 - On Linux the key comes from the desktop keyring (libsecret / KWallet). **If no keyring is available, passwords are stored unprotected** and the session dialog warns about it.
 - `sessions.json` lives in `%APPDATA%\maroshell` (Windows) or `~/.config/maroshell` (Linux). Anyone running code as your Windows user can ask the app to decrypt it, as with any desktop password manager that has no master password.
 - **Export** can include passwords in plain text. The app asks first; treat such a file like a password.
+- The Linux downloads include FreeRDP (from Ubuntu's package archive) and the libraries it needs. They are updated only when MaroShell is rebuilt, so FreeRDP security fixes arrive with new MaroShell releases.
 - On Linux, RDP is handed to FreeRDP with the arguments, password included, written to its standard input (`/args-from:stdin`), so the password never appears in the process list. The AppImage runs without Chromium's sandbox (an AppImage cannot carry a setuid helper); the `.deb` keeps it.
 - RDP passwords are sent to the `rdphost.exe` helper over a pipe (never on a command line) and handed to Windows' RDP control; nothing is written to Windows Credential Manager.
 - SSH host keys are trusted on first use (SHA-256) and a changed key is refused. FTPS validates certificates strictly.

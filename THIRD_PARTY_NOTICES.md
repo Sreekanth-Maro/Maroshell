@@ -14,6 +14,7 @@ MaroShell is licensed under MIT + Commons Clause (see `LICENSE`); the components
 | [AWS SDK for JavaScript v3](https://github.com/aws/aws-sdk-js-v3) | Apache-2.0 | Amazon S3 and S3-compatible storage |
 | [serialport](https://serialport.io/) | MIT | Serial consoles |
 | Microsoft RDP ActiveX control (`mstscax.dll`) | Part of Windows; used through COM, not redistributed | RDP sessions |
+| [FreeRDP](https://www.freerdp.com/) 3.x (X11 client, unmodified, from Ubuntu) | Apache-2.0 | RDP sessions on Linux, shipped in the Linux downloads under `resources/freerdp` together with the shared libraries it needs (OpenSSL, X11 libraries, GnuTLS, Kerberos, ICU and others, each under its own license; copyright notice in `resources/freerdp/licenses`) |
 | [electron-builder](https://www.electron.build/) | MIT | Packaging (build-time only) |
 
 MPL-2.0 is file-level: if you modify noVNC's own files you must publish those modifications under MPL-2.0. MaroShell's own code is unaffected.

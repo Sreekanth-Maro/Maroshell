@@ -30,9 +30,9 @@ function findExe(names, envPath = process.env.PATH || '') {
 
 // Linux RDP is handled by FreeRDP in its own window (Microsoft's RDP control only exists on Windows).
 const FREERDP_BINS = ['xfreerdp3', 'xfreerdp', 'freerdp', 'sdl-freerdp3', 'sdl-freerdp', 'wlfreerdp3', 'wlfreerdp'];
-function freerdpMajor(bin, execFileSync) {
+function freerdpMajor(bin, execFileSync, env) {
   const grab = s => { const m = /version\s+(\d+)/i.exec(String(s || '')); return m ? Number(m[1]) : 0; };
-  try { return grab(execFileSync(bin, ['--version'], { timeout: 4000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })) || (/3/.test(path.basename(bin)) ? 3 : 2); }
+  try { return grab(execFileSync(bin, ['--version'], { timeout: 4000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env })) || (/3/.test(path.basename(bin)) ? 3 : 2); }
   catch (e) { return grab(e && e.stdout) || (/3/.test(path.basename(bin)) ? 3 : 2); }
 }
 // One argument per line, read from stdin (/args-from:stdin) so the password never shows up in `ps`.
