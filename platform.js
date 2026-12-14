@@ -29,7 +29,7 @@ function findExe(names, envPath = process.env.PATH || '') {
 }
 
 // Linux RDP is handled by FreeRDP in its own window (Microsoft's RDP control only exists on Windows).
-const FREERDP_BINS = ['xfreerdp3', 'xfreerdp', 'sdl-freerdp3', 'sdl-freerdp', 'wlfreerdp3', 'wlfreerdp'];
+const FREERDP_BINS = ['xfreerdp3', 'xfreerdp', 'freerdp', 'sdl-freerdp3', 'sdl-freerdp', 'wlfreerdp3', 'wlfreerdp'];
 function freerdpMajor(bin, execFileSync) {
   const grab = s => { const m = /version\s+(\d+)/i.exec(String(s || '')); return m ? Number(m[1]) : 0; };
   try { return grab(execFileSync(bin, ['--version'], { timeout: 4000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })) || (/3/.test(path.basename(bin)) ? 3 : 2); }
@@ -44,7 +44,17 @@ function freerdpArgs({ host, port, user, password, title, w, h, major }) {
   return a;
 }
 
+// How to install FreeRDP on this machine: the package manager that exists, and the package it should ask for.
+// has(name) tells whether a program is on PATH; aptHasV3 whether apt offers freerdp3-x11 (otherwise freerdp2-x11).
+function freerdpInstallPlan(has, aptHasV3) {
+  if (has('apt-get')) { const pkg = aptHasV3 ? 'freerdp3-x11' : 'freerdp2-x11'; return { pm: 'apt-get', args: ['install', '-y', pkg], shown: 'sudo apt install ' + pkg }; }
+  if (has('dnf')) return { pm: 'dnf', args: ['install', '-y', 'freerdp'], shown: 'sudo dnf install freerdp' };
+  if (has('pacman')) return { pm: 'pacman', args: ['-S', '--noconfirm', 'freerdp'], shown: 'sudo pacman -S freerdp' };
+  if (has('zypper')) return { pm: 'zypper', args: ['--non-interactive', 'install', 'freerdp'], shown: 'sudo zypper install freerdp' };
+  return null;
+}
+
 // Which release asset the one-click update downloads on this platform.
 const updateAssetRe = (win = IS_WIN) => win ? /^MaroShell-Setup-.*\.exe$/ : /^MaroShell-.*-linux-x64\.AppImage$/;
 
-module.exports = { IS_WIN, IS_LINUX, cleanEnv, findExe, FREERDP_BINS, freerdpMajor, freerdpArgs, updateAssetRe };
+module.exports = { IS_WIN, IS_LINUX, cleanEnv, findExe, FREERDP_BINS, freerdpMajor, freerdpArgs, freerdpInstallPlan, updateAssetRe };

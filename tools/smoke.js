@@ -65,8 +65,18 @@ app.on('exit', c => { if (c) { console.log('app exited early with code', c); } }
     const args = fs.existsSync(argsFile) ? fs.readFileSync(argsFile, 'utf8').split('\n') : [];
     ok('FreeRDP got host, user, cert and size on stdin', ['/v:rdp.test:3389', '/u:tester', '/cert:tofu'].every(a => args.includes(a)) && args.some(a => /^\/size:\d+x\d+$/.test(a)), args.join(' '));
     ok('password goes over stdin, never on the command line', args.includes('/p:p@ss:w0rd') && !(fs.existsSync(argsFile + '.argv') && /w0rd/.test(fs.readFileSync(argsFile + '.argv', 'utf8'))));
-  } else ok('RDP start answers', typeof r.ok === 'boolean', JSON.stringify(r));
-  await ev('api.rdp.close("smoke-rdp")'); await sleep(500);
+    await ev('api.rdp.close("smoke-rdp")'); await sleep(500);
+    // FreeRDP missing: the app must explain and show the install command instead of failing silently
+    fs.renameSync(path.join(fakeDir, 'xfreerdp'), path.join(fakeDir, 'xfreerdp.off'));
+    const m = JSON.parse(await ev('api.rdp.start("smoke-rdp2", { host: "rdp.test", name: "X" }, { w: 900, h: 600 }).then(r => JSON.stringify(r))'));
+    if (m.ok) console.log('SKIP missing-FreeRDP test: a real FreeRDP is installed on this machine');
+    else {
+      ok('missing FreeRDP is reported with an install hint', m.missing === true && /apt|dnf|pacman|zypper|distribution/.test(m.hint || ''), JSON.stringify(m));
+      await ev('connect({ type: "rdp", name: "R", host: "rdp.test", port: 3389, username: "u", password: "p" })'); await sleep(2000);
+      const txt = await ev('(document.querySelector(".rdpmsg") || {}).textContent || ""');
+      ok('RDP tab shows the FreeRDP explanation', /FreeRDP/.test(txt) && /install/i.test(txt), txt.slice(0, 120));
+    }
+  } else { ok('RDP start answers', typeof r.ok === 'boolean', JSON.stringify(r)); await ev('api.rdp.close("smoke-rdp")'); await sleep(500); }
 
   ok('no uncaught errors', true);
   console.log(`\n${pass}/${pass + fail} passed`);

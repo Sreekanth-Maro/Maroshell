@@ -33,7 +33,7 @@ Every release on the [Releases page](https://github.com/Sreekanth-Maro/Maroshell
 | **Linux** (any distro, 64-bit) | `MaroShell-<version>-linux-x64.AppImage` | `chmod +x MaroShell-*.AppImage && ./MaroShell-*.AppImage`. No install needed, and it can update itself in one click. |
 | **Debian / Ubuntu** | `MaroShell-<version>-linux-x64.deb` | `sudo apt install ./MaroShell-*-linux-x64.deb`. Updates come from the Releases page. |
 
-**Linux extras (all optional):** `freerdp2-x11` or `freerdp3-x11` for RDP sessions, `mosh` for Mosh sessions, and `gnome-keyring` or KWallet so saved passwords are encrypted. Serial ports need your user to be in the `dialout` group.
+**Linux extras (all optional):** FreeRDP for RDP sessions (the `.deb` pulls it in; otherwise the RDP tab offers a one-click **Install FreeRDP now**, or run `sudo apt install freerdp2-x11`), `mosh` for Mosh sessions, and `gnome-keyring` or KWallet so saved passwords are encrypted. Serial ports need your user to be in the `dialout` group.
 
 **All versions:** every released version is listed at [github.com/Sreekanth-Maro/Maroshell/tags](https://github.com/Sreekanth-Maro/Maroshell/tags). To get the installer for a version, open it from there (or from the Releases page) and download `MaroShell-Setup-<version>.exe` under *Assets*. The *Source code* archives are not the installer.
 

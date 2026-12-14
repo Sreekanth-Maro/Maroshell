@@ -572,9 +572,25 @@ const rdpApplyAll = () => { for (const id of rdpState.keys()) rdpApply(id); };
 const rdpSend = (id, obj) => { const r = rdps.get(id); if (r && r.stdin.writable) try { r.stdin.write(JSON.stringify(obj) + '\n'); } catch {} };
 // Linux: Microsoft's RDP control does not exist, so hand the session to FreeRDP, which opens its own window.
 const frdp = new Map(); // leaf id -> FreeRDP child process
+function freerdpPlan() {
+  const env = P.cleanEnv(), has = n => !!P.findExe([n], env.PATH + ':/usr/sbin:/sbin');
+  let v3 = false;
+  if (has('apt-cache')) { try { v3 = /Candidate:\s*(?!\(none\))\S/.test(require('child_process').execFileSync('apt-cache', ['policy', 'freerdp3-x11'], { encoding: 'utf8', timeout: 8000, env })); } catch {} }
+  return P.freerdpInstallPlan(has, v3);
+}
+// One-click install: the system's own graphical password prompt (polkit) asks for permission, then the package manager installs FreeRDP.
+ipcMain.handle('rdp:install-freerdp', () => new Promise(resolve => {
+  if (!IS_LINUX) return resolve({ ok: false, error: 'only needed on Linux' });
+  const env = P.cleanEnv(), plan = freerdpPlan(), pk = P.findExe(['pkexec'], env.PATH);
+  if (!plan || !pk) return resolve({ ok: false, error: 'Automatic install is not available here. Run in a terminal: ' + (plan ? plan.shown : 'install the FreeRDP package for your distribution') });
+  let out = ''; const c = spawn(pk, [plan.pm, ...plan.args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  c.stdout.on('data', d => out = (out + d).slice(-1500)); c.stderr.on('data', d => out = (out + d).slice(-1500));
+  c.on('error', e => resolve({ ok: false, error: e.message }));
+  c.on('exit', code => resolve(code === 0 && P.findExe(P.FREERDP_BINS, env.PATH) ? { ok: true } : { ok: false, error: code === 126 || code === 127 ? 'Permission was not granted.' : 'Install did not finish (code ' + code + '). ' + out.trim().split('\n').slice(-2).join(' ') }));
+}));
 function startFreerdp(id, cfg, rect) {
   const env = P.cleanEnv(), bin = P.findExe(P.FREERDP_BINS, env.PATH);
-  if (!bin) return { ok: false, error: 'FreeRDP was not found. Install it, then reconnect (Debian/Ubuntu: sudo apt install freerdp3-x11 or freerdp2-x11; Fedora: sudo dnf install freerdp).' };
+  if (!bin) { const plan = freerdpPlan(); return { ok: false, missing: true, canInstall: !!plan && !!P.findExe(['pkexec'], env.PATH), hint: plan ? plan.shown : 'install the FreeRDP package for your distribution', error: 'RDP on Linux needs FreeRDP, which is not installed on this computer.' }; }
   const user = String(cfg.username || ''), pw = String(cfg.password || '');
   if (/[\r\n\0]/.test(user + pw)) return { ok: false, error: 'The user name or password contains a character RDP cannot use' };
   const sf = (win && screen.getDisplayMatching(win.getBounds()).scaleFactor) || 1;

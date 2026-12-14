@@ -1,6 +1,6 @@
 {
   "name": "maroshell",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "MaroShell - SSH, SFTP, VNC, RDP and local terminal client for Windows and Linux",
   "main": "main.js",
   "author": "MaroConnect",
@@ -75,6 +75,11 @@
           "Keywords": "ssh;sftp;rdp;vnc;terminal;"
         }
       }
+    },
+    "deb": {
+      "recommends": [
+        "freerdp2-x11 | freerdp3-x11"
+      ]
     }
   },
   "dependencies": {

@@ -378,8 +378,26 @@ async function connectRdp(t) {
   say(`Connecting to ${t.cfg.host}:${t.cfg.port || 3389} …`);
   const r = await api.rdp.start(t.id, t.cfg, rdpRect(t));
   if (!tabs.has(t.id)) return;
-  if (!r.ok) { say('RDP failed: ' + r.error, '#ff4d6d'); leafState(t, 'dead'); return; }
+  if (!r.ok) { leafState(t, 'dead'); if (r.missing) return rdpMissing(t, msg, r); say('RDP failed: ' + r.error, '#ff4d6d'); return; }
   t.rdpStarted = true; syncRdp(true);
+}
+// Linux without FreeRDP: explain, show the command, and offer a one-click install (the system asks for the password)
+function rdpMissing(t, msg, r) {
+  msg.style.color = '#ffd166'; msg.textContent = '';
+  const line = (txt, css) => { const d = document.createElement('div'); d.style.cssText = css || ''; d.textContent = txt; msg.appendChild(d); return d; };
+  line(r.error); line('To install it yourself, run:  ' + r.hint, 'margin-top:8px;color:#9aa4b8;font-family:Consolas,monospace');
+  const err = line('', 'margin-top:8px;color:#ff4d6d');
+  if (r.canInstall) {
+    const b = document.createElement('button'); b.textContent = 'Install FreeRDP now'; b.style.cssText = 'margin-top:12px;padding:7px 16px;border:0;border-radius:7px;cursor:pointer;font-weight:700;color:#000;background:linear-gradient(90deg,#00e5ff,#7a4dff)';
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Waiting for permission, then installing…'; err.textContent = '';
+      const x = await api.rdp.installFreerdp();
+      if (!tabs.has(t.id)) return;
+      if (x && x.ok) { connectRdp(t); } else { b.disabled = false; b.textContent = 'Install FreeRDP now'; err.textContent = (x && x.error) || 'Install failed.'; }
+    };
+    msg.appendChild(b);
+  }
+  line('Then right-click the pane header → Reconnect (or click the button above).', 'margin-top:12px;color:#6b7488;font-size:12px');
 }
 api.rdp.onEvent((id, ev) => {
   const t = tabs.get(id); if (!t) return;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.1
+**Linux: RDP no longer needs manual setup.**
+- When FreeRDP is missing, the RDP tab now shows what to run for your distribution and an **Install FreeRDP now** button. It uses the system's own password prompt, installs the right package with apt, dnf, pacman or zypper, and connects when it finishes.
+- The `.deb` now recommends FreeRDP, so `sudo apt install ./MaroShell-*.deb` pulls it in automatically.
+- Also finds a plain `freerdp` command, as some distributions name it.
+
 ## 2.3.0
 **MaroShell for Linux.** Every release now ships both platforms, built by the same pipeline from the same code.
 - **Downloads:** `MaroShell-<version>-linux-x64.AppImage` (runs anywhere, updates itself in one click) and `MaroShell-<version>-linux-x64.deb` (Debian / Ubuntu), next to the Windows installer. One `SHA256SUMS.txt` covers all of them. If either platform fails its build or its test, nothing is released.

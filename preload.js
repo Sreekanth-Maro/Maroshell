@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld('api', {
   clip: { read: () => inv('clip:read'), write: t => ipcRenderer.send('clip:write', t) },
   pickKey: () => inv('dlg:openKey'),
   filePath: f => webUtils.getPathForFile(f),
-  rdp: { start: (id, cfg, rect) => inv('rdp:start', id, cfg, rect), cmd: (id, o) => ipcRenderer.send('rdp:cmd', id, o), close: id => ipcRenderer.send('rdp:close', id), onEvent: cb => on('rdp:event', cb) },
+  rdp: { installFreerdp: () => inv('rdp:install-freerdp'), start: (id, cfg, rect) => inv('rdp:start', id, cfg, rect), cmd: (id, o) => ipcRenderer.send('rdp:cmd', id, o), close: id => ipcRenderer.send('rdp:close', id), onEvent: cb => on('rdp:event', cb) },
   version: () => inv('app:version'),
   platform: process.platform,
   secure: () => inv('secure:info'),
