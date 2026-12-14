@@ -55,6 +55,7 @@ function freerdpInstallPlan(has, aptHasV3) {
 }
 
 // Which release asset the one-click update downloads on this platform.
-const updateAssetRe = (win = IS_WIN) => win ? /^MaroShell-Setup-.*\.exe$/ : /^MaroShell-.*-linux-x64\.AppImage$/;
+const UPDATE_ASSET = { exe: /^MaroShell-Setup-.*\.exe$/, appimage: /^MaroShell-.*-linux-x64\.AppImage$/, deb: /^MaroShell-.*-linux-x64\.deb$/ };
+const updateAssetRe = kind => UPDATE_ASSET[kind];
 
 module.exports = { IS_WIN, IS_LINUX, cleanEnv, findExe, FREERDP_BINS, freerdpMajor, freerdpArgs, freerdpInstallPlan, updateAssetRe };

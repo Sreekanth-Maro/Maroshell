@@ -754,8 +754,8 @@ function renderUpd() {
   $('updClose').textContent = s === 'available' ? 'Later' : 'Close';
   if (s === 'checking') set('Updates', 'Checking for updates…', 'Checking…', true);
   else if (s === 'uptodate') set('MaroShell is up to date', `You have ${cur}, the latest version.` + (upd.checkedAt ? '  Last checked ' + upd.checkedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '.' : ''), 'Check again', false);
-  else if (s === 'available') { set('Update available', `MaroShell ${upd.info.version} is available. You have ${cur}.`, 'Update now', false); $('updNotes').textContent = upd.info.notes || ''; }
-  else if (s === 'downloading') set('Updating MaroShell', `Downloading and verifying MaroShell ${upd.info.version}…  ${upd.pct}%`, 'Updating…', true);
+  else if (s === 'available') { const ci = upd.info.canInstall; set('Update available', `MaroShell ${upd.info.version} is available. You have ${cur}.` + (ci ? '' : '  ' + (upd.info.why || 'Download it from the release page.')), ci ? 'Update now' : 'Download', false); $('updNotes').textContent = upd.info.notes || ''; }
+  else if (s === 'downloading') set('Updating MaroShell', upd.pct >= 100 ? `Verified. Installing MaroShell ${upd.info.version} — approve the password prompt if your system asks.` : `Downloading and verifying MaroShell ${upd.info.version}…  ${upd.pct}%`, 'Updating…', true);
   else if (s === 'installing') set('Updating MaroShell', 'Verified. Installing — MaroShell will restart in a moment.', 'Installing…', true);
   else if (s === 'check-error') set('Updates', 'Could not check for updates. Check your internet connection and try again.', 'Try again', false);
   else if (s === 'install-error') set('Update failed', upd.error + '  Your current version is unchanged.', 'Try again', false);

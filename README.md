@@ -31,7 +31,7 @@ Every release on the [Releases page](https://github.com/Sreekanth-Maro/Maroshell
 |---|---|---|
 | **Windows 10/11** (64-bit) | `MaroShell-Setup-<version>.exe` | Run it (no admin rights needed). The installer is **not code-signed**, so SmartScreen may warn: choose *More info → Run anyway*. Uninstalling keeps your sessions. |
 | **Linux** (any distro, 64-bit) | `MaroShell-<version>-linux-x64.AppImage` | `chmod +x MaroShell-*.AppImage && ./MaroShell-*.AppImage`. No install needed, and it can update itself in one click. |
-| **Debian / Ubuntu** | `MaroShell-<version>-linux-x64.deb` | `sudo apt install ./MaroShell-*-linux-x64.deb`. Updates come from the Releases page. |
+| **Debian / Ubuntu** | `MaroShell-<version>-linux-x64.deb` | `sudo apt install ./MaroShell-*-linux-x64.deb`. Updates itself too, asking for your password. |
 
 **Linux extras (all optional):** FreeRDP for RDP sessions (the `.deb` pulls it in; otherwise the RDP tab offers a one-click **Install FreeRDP now**, or run `sudo apt install freerdp2-x11`), `mosh` for Mosh sessions, and `gnome-keyring` or KWallet so saved passwords are encrypted. Serial ports need your user to be in the `dialout` group.
 
@@ -80,4 +80,4 @@ Third-party components keep their own licenses: [THIRD_PARTY_NOTICES.md](THIRD_P
 
 ## Update notice
 
-On start, MaroShell makes one request to the GitHub Releases API to see whether a newer stable version exists, and shows a **⬆ Update** badge if so (and in **Settings → Check for updates…**). Clicking *Update now* (after you confirm) downloads that release's installer (on Linux, the AppImage), **verifies it against the SHA-256 checksum published in the same release**, installs it and restarts MaroShell. A `.deb` install cannot replace itself, so there the dialog links to the download. Nothing is installed without your click, and no data about you is sent. If you prefer to install manually, use the Releases page instead. To turn the check off, run `localStorage.setItem('noUpdateCheck','1')` in the developer console (Ctrl+Shift+I), or block `api.github.com`.
+On start, MaroShell makes one request to the GitHub Releases API to see whether a newer stable version exists, and shows a **⬆ Update** badge if so (and in **Settings → Check for updates…**). Clicking *Update now* (after you confirm) downloads that release's installer (on Linux, the AppImage), **verifies it against the SHA-256 checksum published in the same release**, installs it and restarts MaroShell. On Linux a `.deb` install updates through the system's password prompt (`pkexec`); if a copy cannot update itself, the dialog says why and links to the download. Nothing is installed without your click, and no data about you is sent. If you prefer to install manually, use the Releases page instead. To turn the check off, run `localStorage.setItem('noUpdateCheck','1')` in the developer console (Ctrl+Shift+I), or block `api.github.com`.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.2
+**Linux: one-click update now works for the `.deb` too.**
+- Before, only the AppImage could update itself; a `.deb` install just opened the GitHub page. Now **Update now** downloads the `.deb`, checks its SHA-256, installs it through the system's own password prompt (`pkexec` + `apt-get`) and restarts MaroShell.
+- When a copy genuinely cannot update itself (for example an AppImage in a read-only folder, or no password prompt available), the dialog now says why and the button reads **Download** instead of **Update now**.
+- If you are on 2.3.1 or earlier with the `.deb`, install 2.3.2 by hand once; after that updates are one click. AppImage users update as before.
+
 ## 2.3.1
 **Linux: RDP no longer needs manual setup.**
 - When FreeRDP is missing, the RDP tab now shows what to run for your distribution and an **Install FreeRDP now** button. It uses the system's own password prompt, installs the right package with apt, dnf, pacman or zypper, and connects when it finishes.

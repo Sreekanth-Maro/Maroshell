@@ -148,6 +148,15 @@ ipcMain.handle('app:version', () => app.getVersion());
 const REPO = 'Sreekanth-Maro/Maroshell';
 const semver = v => String(v).replace(/^v/, '').split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
 const isNewer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+// How this copy of MaroShell can update itself: Windows installer, Linux AppImage (swap the file), Linux .deb (install through the system's password prompt).
+function updateHow() {
+  if (IS_WIN) return { kind: 'exe' };
+  if (!IS_LINUX) return { kind: null, why: 'Self-update is not available on this system.' };
+  if (process.env.APPIMAGE) { try { fs.accessSync(path.dirname(process.env.APPIMAGE), fs.constants.W_OK); return { kind: 'appimage' }; } catch { return { kind: null, why: 'The folder holding the AppImage is not writable, so it cannot replace itself.' }; } }
+  let pkg = false; try { require('child_process').execFileSync('dpkg-query', ['-S', process.execPath], { stdio: 'ignore', timeout: 5000 }); pkg = true; } catch {}
+  if (pkg) return P.findExe(['pkexec'], P.cleanEnv().PATH) && P.findExe(['apt-get'], P.cleanEnv().PATH + ':/usr/sbin:/sbin') ? { kind: 'deb' } : { kind: null, why: 'Installing a .deb needs the system password prompt (pkexec), which is not available here.' };
+  return { kind: null, why: 'This copy was not installed from the AppImage or the .deb, so it cannot update itself.' };
+}
 ipcMain.handle('update:check', async () => {
   const current = app.getVersion();
   try {
@@ -156,11 +165,10 @@ ipcMain.handle('update:check', async () => {
     const j = await r.json();
     if (!(j.tag_name && isNewer(j.tag_name, current))) { pendingUpdate = null; return { ok: true, available: false, current }; }
     const asset = re => (j.assets || []).find(a => re.test(a.name));
-    const exe = asset(P.updateAssetRe()), sums = asset(/^SHA256SUMS\.txt$/);
-    // Windows: the NSIS installer. Linux: only an AppImage can replace itself; a .deb install is updated from the release page.
-    pendingUpdate = exe && sums && (IS_WIN || process.env.APPIMAGE) ? { exe: exe.browser_download_url, sums: sums.browser_download_url } : null;
+    const how = updateHow(), exe = how.kind && asset(P.updateAssetRe(how.kind)), sums = asset(/^SHA256SUMS\.txt$/);
+    pendingUpdate = exe && sums ? { exe: exe.browser_download_url, sums: sums.browser_download_url, kind: how.kind } : null;
     const notes = String(j.body || '').replace(/\r/g, '').replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim().slice(0, 1500);
-    return { ok: true, available: true, current, version: j.tag_name.replace(/^v/, ''), url: j.html_url, notes, canInstall: !!pendingUpdate };
+    return { ok: true, available: true, current, version: j.tag_name.replace(/^v/, ''), url: j.html_url, notes, canInstall: !!pendingUpdate, why: pendingUpdate ? '' : how.why };
   } catch (e) { return { ok: false, error: e.message }; }
 });
 // ---------- one-click update: download the installer from this repo's release, verify SHA-256, install silently, restart ----------
@@ -197,6 +205,18 @@ ipcMain.handle('update:install', async () => {
   if (!u || !u.exe || !u.sums || !u.exe.startsWith(UPDATE_PREFIX) || !u.sums.startsWith(UPDATE_PREFIX)) return { ok: false, error: 'no update is available' };
   if (!app.isPackaged) return { ok: false, error: 'one-click update works in the installed app only' };
   try {
+    if (IS_LINUX && u.kind === 'deb') { // .deb: download, verify, install through polkit (graphical password prompt), relaunch
+      const dest = path.join(app.getPath('temp'), path.basename(new URL(u.exe).pathname));
+      await downloadVerified(enet.fetch.bind(enet), u.exe, u.sums, dest, p => send('update:progress', p));
+      send('update:progress', 100);
+      const env = P.cleanEnv(), pk = P.findExe(['pkexec'], env.PATH); let out = '';
+      const code = await new Promise(res => { const c = spawn(pk, ['apt-get', 'install', '-y', dest], { env, stdio: ['ignore', 'pipe', 'pipe'] }); c.stdout.on('data', d => out = (out + d).slice(-1500)); c.stderr.on('data', d => out = (out + d).slice(-1500)); c.on('error', () => res(-1)); c.on('exit', res); });
+      try { fs.unlinkSync(dest); } catch {}
+      if (code !== 0) return { ok: false, error: code === 126 || code === 127 ? 'Permission was not granted.' : 'The package install failed (code ' + code + '). ' + out.trim().split('\n').slice(-2).join(' ') };
+      spawn('/bin/sh', ['-c', 'sleep 3; exec "$0"', process.execPath], { detached: true, stdio: 'ignore', env }).unref();
+      setTimeout(() => app.quit(), 1000);
+      return { ok: true };
+    }
     if (IS_LINUX) { // AppImage: download next to the current file, verify, swap it in, relaunch once this process has exited
       const target = process.env.APPIMAGE; if (!target) return { ok: false, error: 'this copy was not installed as an AppImage; download the update from the release page' };
       const dest = target + '.new';
