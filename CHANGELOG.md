@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.1
+**Fix: one-click update closed the app but did not install or reopen it.**
+- The updater no longer uses a hidden PowerShell helper (which antivirus and endpoint-protection tools can silently block). It now runs the installer directly, silently, and the installer starts the new version when it finishes.
+- Downloaded installers left in the temp folder are cleaned up the next time MaroShell starts.
+- If you are on 2.2.0 or earlier, install 2.2.1 manually once from the release page. After that, one-click updates use the new method.
+
 ## 2.2.0
 **A tidier toolbar and a movable session pane.**
 - **Split** is now one dropdown: split right or down, with the same session or pick another.

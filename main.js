@@ -47,7 +47,7 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.whenReady().then(() => { migrateOldData(); createWindow(); });
+  app.whenReady().then(() => { migrateOldData(); createWindow(); cleanOldInstallers(); });
 }
 app.on('window-all-closed', () => { for (const c of conns.values()) try { c.close(); } catch {} app.quit(); });
 
@@ -172,10 +172,17 @@ async function downloadVerified(fetchFn, exeUrl, sumsUrl, dest, onProgress) {
   if (hash.digest('hex') !== want) { try { fs.unlinkSync(dest); } catch {} throw new Error('checksum mismatch: the downloaded file is not the published installer, so it was deleted'); }
   return dest;
 }
-function launchInstaller(installer, exe) {
-  const q = s => "'" + String(s).replace(/'/g, "''") + "'";
-  const ps = `Start-Sleep -Seconds 3; Start-Process -FilePath ${q(installer)} -ArgumentList '/S' -Wait; Start-Process -FilePath ${q(exe)}; Remove-Item -Force ${q(installer)} -ErrorAction SilentlyContinue`;
-  spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+// Run the installer directly (no PowerShell helper, which security software often blocks). The NSIS installer closes the
+// running app itself, installs silently and, with --force-run, starts the new version when it is done.
+function launchInstaller(installer) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(installer, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true });
+    p.once('error', reject); p.once('spawn', () => { p.unref(); resolve(); });
+  });
+}
+// Old downloaded installers are left in %TEMP% because the installer is still running when the app quits; tidy them up at start.
+function cleanOldInstallers() {
+  try { const t = app.getPath('temp'); for (const f of fs.readdirSync(t)) if (/^MaroShell-Setup-[\d.]+(-[\w.]+)?\.exe$/.test(f)) try { fs.unlinkSync(path.join(t, f)); } catch {} } catch {}
 }
 ipcMain.handle('update:install', async () => {
   const u = pendingUpdate;
@@ -184,8 +191,8 @@ ipcMain.handle('update:install', async () => {
   try {
     const dest = path.join(app.getPath('temp'), path.basename(new URL(u.exe).pathname));
     await downloadVerified(enet.fetch.bind(enet), u.exe, u.sums, dest, p => send('update:progress', p));
-    launchInstaller(dest, process.execPath);
-    setTimeout(() => app.quit(), 300);
+    await launchInstaller(dest);
+    setTimeout(() => app.quit(), 1500);
     return { ok: true };
   } catch (e) { return { ok: false, error: e.message }; }
 });
