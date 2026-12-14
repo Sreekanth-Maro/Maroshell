@@ -16,7 +16,7 @@
 | **SFTP** | Side panel in every SSH tab: **follows the terminal's current folder** (checkbox, Linux servers), browse, upload/download files and folders, drag-and-drop from Explorer, rename, delete, new folder |
 | **Other protocols** | Telnet · Mosh (through WSL) · **RDP in a tab** (Microsoft's own RDP engine, so NLA, clipboard, audio and dynamic resolution work) · VNC (built-in, with clipboard) · FTP / explicit FTPS · Amazon S3 and S3-compatible (MinIO, Wasabi, R2…) · Serial (COM) · WSL · local PowerShell |
 | **Workspace** | Tabs, **split panes** (mix any session types, draggable dividers), **MultiExec** (type once, send to all), **macros** (record / edit / replay with `{{sleep:ms}}`), find in scrollback, font zoom |
-| **Copy / paste** | Select to copy, right-click to paste, `Ctrl+Shift+C/V`, `Shift+Insert`; VNC clipboard syncs both ways |
+| **Copy / paste** | Select to copy, right-click to paste, `Ctrl+Shift+C/V`, `Shift+Insert`; **Clear** screen with the toolbar button or `Ctrl+Shift+K`; VNC clipboard syncs both ways |
 | **Look** | OLED-black theme, neon accents, custom title bar |
 
 ### Shortcuts

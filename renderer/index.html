@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="titlebar"><img src="logo.svg" class="tlogo"><span>MaroShell</span></div>
+<div id="titlebar"><img src="logo.svg" class="tlogo"><span>MaroShell</span><button id="updPill" class="hidden" title="A new version is available">⬆ Update</button></div>
 <div id="toolbar">
   <button id="btnNew" title="New session (Ctrl+N, or Ctrl+Shift+N in a terminal)"><span class="ic">＋</span>Session</button>
   <button id="btnLocal" title="Local terminal (Ctrl+T, or Ctrl+Shift+T in a terminal)"><span class="ic">❯_</span>Local</button>
@@ -21,6 +21,7 @@
   <button id="btnSftp" title="Toggle SFTP browser"><span class="ic">📁</span>SFTP</button>
   <button id="btnSplitCopy" title="Copy (Ctrl+Shift+C)"><span class="ic">⧉</span>Copy</button>
   <button id="btnPaste" title="Paste (Ctrl+Shift+V)"><span class="ic">📋</span>Paste</button>
+  <button id="btnClear" title="Clear the terminal screen and scrollback (Ctrl+Shift+K)"><span class="ic">⌫</span>Clear</button>
   <button id="btnLog" title="Log this terminal to a text file (Documents\MaroShell Logs)"><span class="ic">⏺</span>Log</button>
   <button id="btnFind" title="Find (Ctrl+Shift+F)"><span class="ic">⌕</span>Find</button>
   <button id="btnMulti" title="MultiExec: type once, send to ALL tabs"><span class="ic">⚡</span>MultiExec</button>
@@ -30,6 +31,8 @@
   <button id="btnRefresh" title="Re-check connectivity of all sessions"><span class="ic">⟳</span>Check</button>
   <button id="btnImport" title="Import sessions"><span class="ic">⇩</span>Import</button>
   <button id="btnExport" title="Export sessions"><span class="ic">⇧</span>Export</button>
+  <span class="sep"></span>
+  <button id="btnUpdate" title="Check for updates / About MaroShell"><span class="ic">⬆</span>Updates</button>
 </div>
 <div id="main">
   <div id="side">
@@ -47,7 +50,7 @@
     <div id="findbar" class="hidden"><input id="findInput" placeholder="Find..."><button id="findPrev">↑</button><button id="findNext">↓</button><button id="findClose">✕</button></div>
   </div>
 </div>
-<div id="status"><span id="stext">Ready</span><a id="supd" class="hidden" href="#"></a><span id="sver" title="MaroShell version"></span></div>
+<div id="status"><span id="stext">Ready</span><span id="sver" title="About MaroShell and updates"></span></div>
 
 <div id="modal" class="hidden"><div class="dlg">
   <h3 id="dlgTitle">Session settings</h3>
@@ -85,6 +88,7 @@
   <label>Keystrokes — each line ends with Enter · <code>{{sleep:500}}</code> pauses (ms) · <code>\x03</code> = Ctrl+C <textarea id="m_text" rows="10" spellcheck="false" style="font-family:Consolas,monospace"></textarea></label></div></div>
   <div class="btns"><button id="m_new">New</button><button id="m_rec">● Record</button><button id="m_play">▶ Play</button><button id="m_save" class="primary">Save</button><button id="m_del">Delete</button><button id="m_close">Close</button></div>
 </div></div>
+<div id="updModal" class="hidden"><div class="dlg" style="width:520px"><h3 id="updTitle">Updates</h3><div id="updInfo" class="updinfo"></div><pre id="updNotes" class="updnotes hidden"></pre><div id="updBar" class="updbar hidden"><i></i></div><div class="btns"><button id="updMain" class="primary">Check for updates</button><button id="updPage" class="hidden">View on GitHub</button><button id="updClose">Close</button></div></div></div>
 <div id="askm" class="hidden"><div class="dlg" style="width:340px"><label id="askl"></label><input id="aski"><div class="btns"><button id="askok" class="primary">OK</button><button id="askno">Cancel</button></div></div></div>
 <div id="ctx" class="hidden"></div>
 

@@ -143,16 +143,18 @@ const REPO = 'Sreekanth-Maro/Maroshell';
 const semver = v => String(v).replace(/^v/, '').split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
 const isNewer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 ipcMain.handle('update:check', async () => {
+  const current = app.getVersion();
   try {
     const r = await enet.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { 'User-Agent': 'MaroShell', Accept: 'application/vnd.github+json' } });
-    if (!r.ok) return null;
+    if (!r.ok) return { ok: false, error: 'HTTP ' + r.status };
     const j = await r.json();
-    if (!(j.tag_name && isNewer(j.tag_name, app.getVersion()))) return null;
+    if (!(j.tag_name && isNewer(j.tag_name, current))) { pendingUpdate = null; return { ok: true, available: false, current }; }
     const asset = re => (j.assets || []).find(a => re.test(a.name));
     const exe = asset(/^MaroShell-Setup-.*\.exe$/), sums = asset(/^SHA256SUMS\.txt$/);
     pendingUpdate = exe && sums ? { exe: exe.browser_download_url, sums: sums.browser_download_url } : null;
-    return { version: j.tag_name.replace(/^v/, ''), url: j.html_url, canInstall: !!pendingUpdate };
-  } catch { return null; }
+    const notes = String(j.body || '').replace(/\r/g, '').replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim().slice(0, 1500);
+    return { ok: true, available: true, current, version: j.tag_name.replace(/^v/, ''), url: j.html_url, notes, canInstall: !!pendingUpdate };
+  } catch (e) { return { ok: false, error: e.message }; }
 });
 // ---------- one-click update: download the installer from this repo's release, verify SHA-256, install silently, restart ----------
 const UPDATE_PREFIX = `https://github.com/${REPO}/releases/download/`;

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.3
+**Clear screen:** a new **Clear** toolbar button (also `Ctrl+Shift+K`, and in the tab and pane right-click menus) wipes the active terminal's screen and scrollback. It only clears what you see, so running programs and the shell are not touched.
+
+Updates now have a proper home instead of a status-bar banner. A **⬆ Update x.y.z** badge appears in the title bar only when a new version exists. Click it, or click the version number at the bottom right, to open the update dialog: it shows "up to date", or the new version with its release notes, **Update now** / Later / View on GitHub, a download progress bar, and clear messages if the check or the install fails. The status bar no longer shows update text, and "Checking connectivity…" no longer stays on screen after a check.
+
 ## 2.1.2
 Maintenance release with no functional changes. Published to test the one-click update from 2.1.1.
 

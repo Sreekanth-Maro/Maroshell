@@ -161,7 +161,7 @@ $('dlgOk').onclick = async () => { const s = await saveDlg(); if (s) connect(s);
 $('dlgTmp').onclick = () => { const s = readDlg(); if (!valid(s)) return; $('modal').classList.add('hidden'); connect(s); };
 $('btnNew').onclick = () => openDlg(null);
 $('btnLocal').onclick = () => connect({ type: 'local', name: 'Local shell' });
-$('btnRefresh').onclick = () => { status = {}; renderTree(); checkAll(); setStatus('Checking connectivity…'); };
+$('btnRefresh').onclick = () => { status = {}; renderTree(); setStatus('Checking connectivity…'); checkAll().then(() => setStatus('Connectivity checked')); };
 $('btnExport').onclick = async () => { try { const r = await api.sessions.export(); if (r?.error) setStatus(r.error); else if (r && r.count != null) setStatus(`Exported ${r.count} sessions`); } catch (e) { setStatus('Export failed: ' + e.message); } };
 $('btnImport').onclick = async () => { try { const r = await api.sessions.import(); if (r?.error) setStatus(r.error); else if (r?.count != null) { setStatus(`Imported ${r.count} sessions`); loadSessions(); } } catch (e) { setStatus('Import failed: ' + e.message); } };
 
@@ -291,6 +291,7 @@ async function connect(cfg, splitDir) {
   term.attachCustomKeyEventHandler(e => {
     if (e.type !== 'keydown') return true;
     if (e.ctrlKey && e.shiftKey && e.code === 'KeyC') { copySel(); return false; }
+    if (e.ctrlKey && e.shiftKey && e.code === 'KeyK') { clearTerm(t); return false; }
     if ((e.ctrlKey && e.shiftKey && e.code === 'KeyV') || (e.shiftKey && e.code === 'Insert')) { e.preventDefault(); pasteClip(); return false; }
     if (e.ctrlKey && !e.shiftKey && e.code === 'KeyC' && term.hasSelection()) { copySel(); term.clearSelection(); return false; }
     if (e.ctrlKey && !e.shiftKey && e.code === 'KeyV') { e.preventDefault(); pasteClip(); return false; }
@@ -365,7 +366,7 @@ function syncRdp(force) {
 setInterval(() => syncRdp(false), 250);
 window.addEventListener('resize', () => syncRdp(false));
 // native RDP windows always paint above HTML, so hide them while any menu / dialog is open
-const overlayEls = ['modal', 'askm', 'macroModal', 'ctx', 'findbar'].map(i => $(i));
+const overlayEls = ['modal', 'askm', 'macroModal', 'updModal', 'ctx', 'findbar'].map(i => $(i));
 new MutationObserver(() => { const on = overlayEls.some(e => !e.classList.contains('hidden')); if (on !== overlayOn) { overlayOn = on; syncRdp(true); } })
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
 
@@ -569,7 +570,9 @@ async function startLog(t) {
 }
 function stopLog(t) { if (!t.logOn) return; logFlush(t); t.logOn = false; api.log.stop(t.id); refreshLogBtn(); setStatus('Logging stopped'); }
 function refreshLogBtn() { const t = activeId && tabs.get(activeId); $('btnLog').classList.toggle('rec', !!(t && t.logOn)); }
-const logMenuItems = t => t && t.term ? [[t.logOn ? '■ Stop logging' : '● Start logging to file', () => t.logOn ? stopLog(t) : startLog(t)], ['Open log folder', () => api.log.openFolder()]] : [];
+function clearTerm(t) { if (!t || !t.term) return setStatus('Open a terminal first'); t.term.clear(); t.term.focus(); setStatus('Screen cleared'); }
+$('btnClear').onclick = () => clearTerm(activeId && tabs.get(activeId));
+const logMenuItems = t => t && t.term ? [['Clear screen', () => clearTerm(t)], [t.logOn ? '■ Stop logging' : '● Start logging to file', () => t.logOn ? stopLog(t) : startLog(t)], ['Open log folder', () => api.log.openFolder()]] : [];
 $('btnLog').onclick = e => { const t = activeId && tabs.get(activeId); if (!t || !t.term) return setStatus('Open a terminal first'); t.logOn ? stopLog(t) : startLog(t); };
 api.ssh.onData((id, d) => { const t = tabs.get(id); if (t && t.term) { writeOutput(t, d); if (t.logOn) logFeed(t, d); } });
 api.ssh.onClosed((id, unexpected) => { const t = tabs.get(id); if (t && !t.term) { leafState(t, 'dead'); setStatus('Connection closed: ' + (t.cfg.name || t.cfg.host)); } else if (t && unexpected && t.cfg.type === 'ssh' && t.cfg.autoReconnect !== false) { leafState(t, 'dead'); t.term.writeln('\r\n\x1b[31m[connection lost]\x1b[0m'); autoReconnect(t); } else if (t) { leafState(t, 'dead'); t.term.writeln('\r\n\x1b[33m[Session closed — right-click the tab/pane header to reconnect]\x1b[0m'); } });
@@ -715,25 +718,56 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey && e.code === 'Tab') { e.preventDefault(); const k = [...wsps.values()]; if (k.length) activateWs(k[(k.indexOf(activeWs) + 1) % k.length]); }
   if (e.ctrlKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoom(1); }
   if (e.ctrlKey && e.key === '-') { e.preventDefault(); zoom(-1); }
-  if (e.key === 'Escape') { $('modal').classList.add('hidden'); $('macroModal').classList.add('hidden'); $('findbar').classList.add('hidden'); }
+  if (e.key === 'Escape') { $('modal').classList.add('hidden'); $('macroModal').classList.add('hidden'); if (!/^(downloading|installing)$/.test(upd.state)) $('updModal').classList.add('hidden'); $('findbar').classList.add('hidden'); }
 });
 window.addEventListener('resize', () => { for (const t of tabs.values()) try { t.fit?.fit(); } catch {} });
 loadSessions();
 window.api.version().then(v => { $('sver').textContent = 'v' + v; });
-// Update notice (set localStorage 'noUpdateCheck' = '1' to turn it off)
-if (localStorage.getItem('noUpdateCheck') !== '1') setTimeout(() => window.api.update.check().then(u => {
-  if (!u) return;
-  const a = $('supd'); a.textContent = '⬆ MaroShell ' + u.version + ' available — click to update'; a.classList.remove('hidden');
-  const openPage = ev => { ev.preventDefault(); window.api.update.open(u.url); };
-  a.onclick = async e => {
-    e.preventDefault();
-    if (!u.canInstall) return openPage(e);
+// ---------- updates: title-bar badge + "About & updates" dialog (no status-bar banner) ----------
+const upd = { state: 'idle', info: null, checkedAt: null, error: '', pct: 0 };
+const updPill = $('updPill'), updMain = $('updMain');
+function renderUpd() {
+  const s = upd.state, cur = $('sver').textContent || '';
+  const set = (title, info, main, mainDis) => { $('updTitle').textContent = title; $('updInfo').textContent = info; updMain.textContent = main; updMain.disabled = !!mainDis; };
+  $('updNotes').classList.toggle('hidden', !(s === 'available' && upd.info && upd.info.notes));
+  $('updBar').classList.toggle('hidden', !(s === 'downloading' || s === 'installing'));
+  $('updPage').classList.toggle('hidden', !(s === 'available' || s === 'install-error'));
+  $('updClose').disabled = s === 'downloading' || s === 'installing';
+  $('updClose').textContent = s === 'available' ? 'Later' : 'Close';
+  if (s === 'checking') set('Updates', 'Checking for updates…', 'Checking…', true);
+  else if (s === 'uptodate') set('MaroShell is up to date', `You have ${cur}, the latest version.` + (upd.checkedAt ? '  Last checked ' + upd.checkedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '.' : ''), 'Check again', false);
+  else if (s === 'available') { set('Update available', `MaroShell ${upd.info.version} is available. You have ${cur}.`, 'Update now', false); $('updNotes').textContent = upd.info.notes || ''; }
+  else if (s === 'downloading') set('Updating MaroShell', `Downloading and verifying MaroShell ${upd.info.version}…  ${upd.pct}%`, 'Updating…', true);
+  else if (s === 'installing') set('Updating MaroShell', 'Verified. Installing — MaroShell will restart in a moment.', 'Installing…', true);
+  else if (s === 'check-error') set('Updates', 'Could not check for updates. Check your internet connection and try again.', 'Try again', false);
+  else if (s === 'install-error') set('Update failed', upd.error + '  Your current version is unchanged.', 'Try again', false);
+  else set('Updates', `MaroShell ${cur}`, 'Check for updates', false);
+  $('updBar').firstElementChild.style.width = (s === 'installing' ? 100 : upd.pct) + '%';
+  updPill.classList.toggle('hidden', !(upd.info && (s === 'available' || s === 'downloading' || s === 'installing' || s === 'install-error')));
+  if (upd.info) updPill.textContent = '⬆ Update ' + upd.info.version;
+  $('btnUpdate').classList.toggle('rec', !updPill.classList.contains('hidden'));
+}
+async function checkUpdates() {
+  upd.state = 'checking'; renderUpd();
+  const r = await api.update.check();
+  if (!r || !r.ok) { upd.state = 'check-error'; upd.info = null; }
+  else if (r.available) { upd.state = 'available'; upd.info = r; upd.checkedAt = new Date(); }
+  else { upd.state = 'uptodate'; upd.info = null; upd.checkedAt = new Date(); }
+  renderUpd();
+}
+function openUpd() { $('updModal').classList.remove('hidden'); if (['idle', 'check-error'].includes(upd.state)) checkUpdates(); else renderUpd(); }
+updMain.onclick = async () => {
+  if (['available', 'install-error'].includes(upd.state) && upd.info && upd.info.canInstall) {
     const live = [...tabs.values()].filter(t => t.live).length;
-    if (!confirm('Install MaroShell ' + u.version + ' now?\n\nIt is downloaded from the official GitHub release, checked against its published SHA-256 checksum, installed, and MaroShell restarts.' + (live ? '\n\n' + live + ' open session(s) will be closed.' : '') + '\nYour saved sessions are kept.')) return;
-    a.onclick = ev => ev.preventDefault(); a.textContent = '⬇ Downloading update…';
-    const r = await window.api.update.install();
-    if (r && !r.ok) { a.textContent = '⚠ Update failed: ' + r.error + ' — click to open the download page'; a.onclick = openPage; }
-    else a.textContent = '✔ Installing… MaroShell will restart';
-  };
-  window.api.update.onProgress(p => { if (/Downloading/.test($('supd').textContent)) $('supd').textContent = '⬇ Downloading update ' + p + '%'; });
-}), 4000);
+    if (live && !confirm(`${live} open session(s) will be closed while MaroShell updates and restarts. Continue?`)) return;
+    upd.state = 'downloading'; upd.pct = 0; renderUpd();
+    const r = await api.update.install();
+    if (r && r.ok) { upd.state = 'installing'; renderUpd(); } else { upd.state = 'install-error'; upd.error = (r && r.error) || 'Unknown error.'; renderUpd(); }
+  } else if (upd.state === 'available') api.update.open(upd.info.url);
+  else checkUpdates();
+};
+$('updPage').onclick = () => upd.info && api.update.open(upd.info.url);
+$('updClose').onclick = () => $('updModal').classList.add('hidden');
+updPill.onclick = openUpd; $('sver').onclick = openUpd; $('btnUpdate').onclick = openUpd;
+api.update.onProgress(p => { if (upd.state === 'downloading') { upd.pct = p; renderUpd(); } });
+if (localStorage.getItem('noUpdateCheck') !== '1') setTimeout(async () => { const r = await api.update.check(); if (r && r.ok) { if (r.available) { upd.state = 'available'; upd.info = r; } else upd.state = 'uptodate'; upd.checkedAt = new Date(); renderUpd(); } }, 4000);
