@@ -15,6 +15,8 @@ app.whenReady().then(async () => {
     const img = await w.webContents.capturePage();
     pngs.push(img.resize({ width: s, height: s, quality: 'best' }).toPNG());
   }
+  w.setContentSize(512, 512); await new Promise(r => setTimeout(r, 500));
+  fs.writeFileSync(path.join(root, 'build', 'icon-512.png'), (await w.webContents.capturePage()).resize({ width: 512, height: 512, quality: 'best' }).toPNG()); // Linux icon
   w.destroy();
   fs.writeFileSync(path.join(root, 'build', 'icon.png'), pngs[pngs.length - 1]);
   const head = Buffer.alloc(6); head.writeUInt16LE(1, 2); head.writeUInt16LE(sizes.length, 4);

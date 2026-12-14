@@ -1,4 +1,5 @@
 const $ = id => document.getElementById(id);
+const PLAT = window.api.platform, ON_WIN = PLAT === 'win32', ON_LINUX = PLAT === 'linux';
 const tabs = new Map();
 let activeId = null, fontSize = 14, multiExec = false, editing = null, dlgType = 'ssh';
 let sessions = [], status = {}; // status[id] = ms | null (offline) | undefined (unknown)
@@ -41,7 +42,7 @@ async function pasteClip() {
   const t = activeId && tabs.get(activeId); if (!t) return;
   const text = await api.clip.read(); if (!text) return;
   if (t.rfb) { t.rfb.clipboardPasteFrom(text); setStatus('Pasted to remote'); return; }
-  if (t.cfg.type === 'rdp') { setStatus('RDP shares your Windows clipboard: copy here, then press Ctrl+V inside the remote desktop'); return; }
+  if (t.cfg.type === 'rdp') { setStatus('RDP shares your clipboard: copy here, then press Ctrl+V inside the remote desktop'); return; }
   if (t.term) { t.term.paste(text); t.term.focus(); }
 }
 
@@ -120,7 +121,8 @@ function refreshDlg() {
   show('l_user', ['ssh', 'rdp', 'ftp', 'mosh', 's3'].includes(t));
   show('l_pass', ['rdp', 'vnc', 'ftp', 's3'].includes(t) || (t === 'ssh' && a === 'password'));
   show('l_key', t === 'ssh' && a === 'key');
-  $('lbl_host').textContent = t === 'serial' ? 'COM port (e.g. COM3)' : 'Host';
+  $('secWarn').classList.toggle('hidden', !($('secWarn').dataset.weak && !$('l_pass').classList.contains('hidden')));
+  $('lbl_host').textContent = t === 'serial' ? (ON_WIN ? 'COM port (e.g. COM3)' : 'Serial device (e.g. /dev/ttyUSB0)') : 'Host';
   $('lbl_port').textContent = t === 'serial' ? 'Baud' : 'Port';
   $('lbl_user').textContent = t === 's3' ? 'Access key ID (blank = AWS default credentials)' : 'Username';
   $('lbl_pass').textContent = t === 's3' ? 'Secret access key (saved encrypted)' : 'Password (saved encrypted)';
@@ -270,7 +272,7 @@ async function connect(cfg, splitDir) {
   if (type === 'rdp') return connectRdp(t);
   if (FILEONLY.includes(type)) return connectFiles(t);
 
-  const term = new Terminal({ fontFamily: 'Consolas, "Cascadia Mono", monospace', fontSize, cursorBlink: true, scrollback: 10000, allowProposedApi: true, rightClickSelectsWord: false,
+  const term = new Terminal({ fontFamily: 'Consolas, "Cascadia Mono", "DejaVu Sans Mono", "Liberation Mono", "Ubuntu Mono", monospace', fontSize, cursorBlink: true, scrollback: 10000, allowProposedApi: true, rightClickSelectsWord: false,
     theme: { ...TERM_THEME } });
   const fit = new FitAddon.FitAddon(), search = new SearchAddon.SearchAddon();
   term.loadAddon(fit); term.loadAddon(search); term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => api.openLink(uri)));
@@ -384,7 +386,7 @@ api.rdp.onEvent((id, ev) => {
   const msg = t.el.querySelector('.rdpmsg');
   if (ev.ev === 'focus') { if (activeId !== id) setFocus(t); return; }
   if (ev.ev === 'state') {
-    if (ev.state === 'connected') { t.rdpHidden = false; leafState(t, 'live'); msg.textContent = ''; setStatus(`RDP connected: ${t.cfg.name || t.cfg.host}`); syncRdp(true); }
+    if (ev.state === 'connected') { t.rdpHidden = false; leafState(t, 'live'); msg.textContent = ev.text || ''; msg.style.color = '#00e5ff'; setStatus(`RDP connected: ${t.cfg.name || t.cfg.host}`); syncRdp(true); }
     else if (ev.state === 'connecting') { t.rdpHidden = false; syncRdp(true); }
     else { // disconnected / failed: reveal our message instead of a blank native window
       t.rdpHidden = true; leafState(t, 'dead'); syncRdp(true);
@@ -583,7 +585,7 @@ function splitMenu(dir, e) {
   const cur = activeId && tabs.get(activeId);
   const items = [];
   if (cur) items.push([`Duplicate: ${cur.cfg.name || cur.cfg.host || cur.cfg.type}`, () => connect(cur.cfg, dir)]);
-  items.push(['Local shell', () => connect({ type: 'local', name: 'Local shell' }, dir)], ['WSL (default distro)', () => connect({ type: 'wsl', name: 'WSL' }, dir)]);
+  items.push(['Local shell', () => connect({ type: 'local', name: 'Local shell' }, dir)]); if (ON_WIN) items.push(['WSL (default distro)', () => connect({ type: 'wsl', name: 'WSL' }, dir)]);
   for (const s of sessions.slice(0, 25)) items.push([`${(s.type || 'ssh').toUpperCase()} · ${s.name || s.host}`, () => connect(s, dir)]);
   if (!cur) { setStatus('Open a session first, then split it'); return; }
   menu(e, items);
@@ -801,3 +803,14 @@ $('sideSplit').onpointerdown = e => {
 };
 $('sideSplit').ondblclick = () => { localStorage.removeItem('sideW'); applySide(); refitAll(); };
 applySide();
+
+// ---------- platform adaptation ----------
+if (!ON_WIN) { // WSL only exists on Windows
+  document.querySelector('#typeBar [data-t="wsl"]')?.remove();
+}
+if (ON_LINUX) { // Linux keeps the desktop's own title bar, so the update badge moves into the toolbar
+  document.body.classList.add('linux');
+  const sp = document.createElement('span'); sp.style.flex = '1';
+  $('toolbar').insertBefore(sp, $('btnSettings')); $('toolbar').insertBefore($('updPill'), $('btnSettings')); $('titlebar').remove();
+}
+if (!ON_WIN) window.api.secure().then(r => { if (r && !r.ok) $('secWarn').dataset.weak = '1'; }).catch(() => {});

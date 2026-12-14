@@ -133,3 +133,7 @@ body.dragging{user-select:none;cursor:col-resize}
 #ribbon button.on{color:#fff;border-color:#1b6f7c}
 #ribbon button.on .sw{background:linear-gradient(135deg,#00b7cc,#6d3df0)}
 #ribbon button.on .sw::after{left:14px;background:#fff}
+
+#secWarn{margin:4px 0 6px;padding:6px 10px;border:1px solid #6b4a00;background:#1d1500;color:#ffd166;border-radius:6px;font-size:12px;line-height:1.4}
+body.linux #toolbar #updPill{flex-direction:row;min-width:0;margin:0 8px 0 0;padding:3px 12px;background:linear-gradient(90deg,#00e5ff,#7a4dff);color:#000;border:0;border-radius:11px;font-size:11px;font-weight:700}
+body.linux #toolbar #updPill.hidden{display:none}

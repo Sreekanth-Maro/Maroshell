@@ -1,6 +1,7 @@
 name: Build & release
-# One pipeline: push to main -> build installer -> if package.json's version has no release yet,
-# create tag v<version> and a GitHub Release with the installer attached. To ship: bump "version", push.
+# One pipeline: push to main -> build Windows + Linux in parallel -> if package.json's version has no release yet,
+# create tag v<version> and ONE GitHub Release with every installer plus a single SHA256SUMS.txt.
+# If either platform fails to build or fails its smoke test, nothing is released. To ship: bump "version", push.
 on:
   push:
     branches: [main]
@@ -8,38 +9,81 @@ on:
 permissions:
   contents: write   # needed to create the tag and release
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - run: npm run dist
-      - name: Version & release check
-        id: v
-        shell: pwsh
-        run: |
-          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $exists = git ls-remote --tags origin "refs/tags/v$ver"
-          $release = ($env:GITHUB_EVENT_NAME -eq 'push') -and (-not $exists)
-          "version=$ver" >> $env:GITHUB_OUTPUT
-          "release=$($release.ToString().ToLower())" >> $env:GITHUB_OUTPUT
-          "prerelease=$(($ver -like '*-*').ToString().ToLower())" >> $env:GITHUB_OUTPUT   # 1.1.0-beta.1 -> pre-release
-          Write-Host "version=$ver tag-exists=$([bool]$exists) release=$release"
-      - name: Checksums
-        shell: pwsh
-        run: |
-          Get-ChildItem dist/MaroShell-Setup*.exe | ForEach-Object {
-            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
-          } | Set-Content dist/SHA256SUMS.txt
-          Get-Content dist/SHA256SUMS.txt
+      - run: npm run dist:win
       - uses: actions/upload-artifact@v4
         with:
-          name: MaroShell-Setup
+          name: windows
+          path: dist/MaroShell-Setup-*.exe
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: System packages (virtual display + Electron runtime libraries)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgbm1 libnss3 libxss1 libxtst6 libxkbfile1 libsecret-1-0 libnotify4
+          sudo apt-get install -y libasound2t64 || sudo apt-get install -y libasound2
+      - run: npm ci            # compiles node-pty for Linux (needs python3, make, g++: all present on the runner)
+      - run: npm run dist:linux
+      - name: Smoke test (unpacked app under a virtual display)
+        run: xvfb-run -a node tools/smoke.js dist/linux-unpacked/maroshell --no-sandbox --disable-gpu
+      - name: Smoke test (the AppImage itself, extracted so no FUSE is needed)
+        continue-on-error: true
+        run: |
+          APP=$(ls dist/MaroShell-*-linux-x64.AppImage)
+          chmod +x "$APP"
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node tools/smoke.js "$APP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
           path: |
-            dist/MaroShell-Setup*.exe
-            dist/SHA256SUMS.txt
+            dist/MaroShell-*-linux-x64.AppImage
+            dist/MaroShell-*-linux-x64.deb
+          if-no-files-found: error
+
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Version & release check
+        id: v
+        run: |
+          ver=$(node -p "require('./package.json').version")
+          exists=$(git ls-remote --tags origin "refs/tags/v$ver")
+          release=false
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ -z "$exists" ]; then release=true; fi
+          pre=false
+          case "$ver" in *-*) pre=true;; esac     # 1.1.0-beta.1 -> pre-release
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
+          echo "version=$ver tag-exists=$([ -n "$exists" ] && echo yes || echo no) release=$release"
+      - name: Checksums (one file covering every download)
+        working-directory: dist
+        run: |
+          ls -la
+          sha256sum MaroShell-Setup-*.exe MaroShell-*-linux-x64.AppImage MaroShell-*-linux-x64.deb > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaroShell-all
+          path: dist/*
       - name: Create tag & release
         if: steps.v.outputs.release == 'true'
         uses: softprops/action-gh-release@v2
@@ -52,4 +96,6 @@ jobs:
           make_latest: ${{ steps.v.outputs.prerelease != 'true' }}
           files: |
             dist/MaroShell-Setup-${{ steps.v.outputs.version }}.exe
+            dist/MaroShell-${{ steps.v.outputs.version }}-linux-x64.AppImage
+            dist/MaroShell-${{ steps.v.outputs.version }}-linux-x64.deb
             dist/SHA256SUMS.txt

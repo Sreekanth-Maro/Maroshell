@@ -65,6 +65,7 @@
   <label id="l_user"><span id="lbl_user">Username</span> <input id="f_user" spellcheck="false"></label>
   <label id="g_auth">Authentication <select id="f_auth"><option value="password">Password</option><option value="key">Private key</option><option value="agent">SSH agent (OpenSSH/Pageant)</option></select></label>
   <label id="l_pass"><span id="lbl_pass">Password (saved encrypted)</span> <input id="f_pass" type="password"></label>
+  <div id="secWarn" class="hidden">No system keyring was found, so saved passwords are stored unprotected on this computer. Install and unlock gnome-keyring or KWallet to encrypt them.</div>
   <label id="l_ftps" class="hidden">Encryption <select id="f_ftps"><option value="">None (plain FTP)</option><option value="1">Explicit FTPS (TLS)</option></select></label>
   <div id="l_key" class="hidden">
     <label>Private key file <div class="row"><input id="f_key"><button id="f_browse" type="button">…</button></div></label>

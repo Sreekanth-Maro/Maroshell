@@ -1,0 +1,50 @@
+// Small platform helpers shared by main.js (kept free of Electron so they can be unit-tested on any OS).
+const path = require('path');
+const fs = require('fs');
+
+const IS_WIN = process.platform === 'win32';
+const IS_LINUX = process.platform === 'linux';
+
+// Environment for child processes (shells, FreeRDP, the relaunched app). Inside an AppImage the launcher points PATH / LD_LIBRARY_PATH
+// at the bundled libraries; handing those to a user's shell or to system programs can break them, so strip them.
+function cleanEnv(env = process.env) {
+  const e = { ...env }, ad = e.APPDIR;
+  if (ad) {
+    for (const k of ['LD_LIBRARY_PATH', 'PATH', 'XDG_DATA_DIRS', 'PYTHONPATH', 'PERLLIB', 'GSETTINGS_SCHEMA_DIR', 'GDK_PIXBUF_MODULE_FILE', 'GIO_EXTRA_MODULES']) {
+      if (!e[k]) continue;
+      const kept = e[k].split(':').filter(p => p && !p.startsWith(ad));
+      if (kept.length) e[k] = kept.join(':'); else delete e[k];
+    }
+  }
+  for (const k of ['APPDIR', 'APPIMAGE', 'ARGV0', 'OWD']) delete e[k];
+  return e;
+}
+
+function findExe(names, envPath = process.env.PATH || '') {
+  for (const dir of envPath.split(path.delimiter)) {
+    if (!dir) continue;
+    for (const n of names) { const f = path.join(dir, n); try { fs.accessSync(f, fs.constants.X_OK); if (fs.statSync(f).isFile()) return f; } catch {} }
+  }
+  return null;
+}
+
+// Linux RDP is handled by FreeRDP in its own window (Microsoft's RDP control only exists on Windows).
+const FREERDP_BINS = ['xfreerdp3', 'xfreerdp', 'sdl-freerdp3', 'sdl-freerdp', 'wlfreerdp3', 'wlfreerdp'];
+function freerdpMajor(bin, execFileSync) {
+  const grab = s => { const m = /version\s+(\d+)/i.exec(String(s || '')); return m ? Number(m[1]) : 0; };
+  try { return grab(execFileSync(bin, ['--version'], { timeout: 4000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })) || (/3/.test(path.basename(bin)) ? 3 : 2); }
+  catch (e) { return grab(e && e.stdout) || (/3/.test(path.basename(bin)) ? 3 : 2); }
+}
+// One argument per line, read from stdin (/args-from:stdin) so the password never shows up in `ps`.
+function freerdpArgs({ host, port, user, password, title, w, h, major }) {
+  const a = ['/v:' + host + ':' + (port || 3389)];
+  if (user) a.push('/u:' + user);
+  if (password) a.push('/p:' + password);
+  a.push(major >= 3 ? '/cert:tofu' : '/cert-tofu', '+clipboard', '/dynamic-resolution', `/size:${w}x${h}`, '/t:' + title);
+  return a;
+}
+
+// Which release asset the one-click update downloads on this platform.
+const updateAssetRe = (win = IS_WIN) => win ? /^MaroShell-Setup-.*\.exe$/ : /^MaroShell-.*-linux-x64\.AppImage$/;
+
+module.exports = { IS_WIN, IS_LINUX, cleanEnv, findExe, FREERDP_BINS, freerdpMajor, freerdpArgs, updateAssetRe };

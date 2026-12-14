@@ -1,6 +1,6 @@
 <p align="center"><img src="renderer/logo.svg" width="96" alt="MaroShell logo"></p>
 <h1 align="center">MaroShell</h1>
-<p align="center">A very dark, tabbed, multi-protocol terminal and file-transfer client for Windows —<br>SSH · SFTP · Telnet · Mosh · RDP · VNC · FTP/FTPS · S3 · Serial · WSL · local shell.</p>
+<p align="center">A very dark, tabbed, multi-protocol terminal and file-transfer client for Windows and Linux —<br>SSH · SFTP · Telnet · Mosh · RDP · VNC · FTP/FTPS · S3 · Serial · WSL (Windows) · local shell.</p>
 
 ![MaroShell screenshot](docs/screenshot.png)
 
@@ -25,7 +25,15 @@
 
 ## Install
 
-Download `MaroShell-Setup-<version>.exe` from the [Releases page](https://github.com/Sreekanth-Maro/Maroshell/releases) and run it (no admin rights needed). The installer is **not code-signed**, so Windows SmartScreen may warn: choose *More info → Run anyway*. Uninstalling keeps your sessions.
+Every release on the [Releases page](https://github.com/Sreekanth-Maro/Maroshell/releases) has all of these, plus one `SHA256SUMS.txt`:
+
+| Platform | File | How |
+|---|---|---|
+| **Windows 10/11** (64-bit) | `MaroShell-Setup-<version>.exe` | Run it (no admin rights needed). The installer is **not code-signed**, so SmartScreen may warn: choose *More info → Run anyway*. Uninstalling keeps your sessions. |
+| **Linux** (any distro, 64-bit) | `MaroShell-<version>-linux-x64.AppImage` | `chmod +x MaroShell-*.AppImage && ./MaroShell-*.AppImage`. No install needed, and it can update itself in one click. |
+| **Debian / Ubuntu** | `MaroShell-<version>-linux-x64.deb` | `sudo apt install ./MaroShell-*-linux-x64.deb`. Updates come from the Releases page. |
+
+**Linux extras (all optional):** `freerdp2-x11` or `freerdp3-x11` for RDP sessions, `mosh` for Mosh sessions, and `gnome-keyring` or KWallet so saved passwords are encrypted. Serial ports need your user to be in the `dialout` group.
 
 **All versions:** every released version is listed at [github.com/Sreekanth-Maro/Maroshell/tags](https://github.com/Sreekanth-Maro/Maroshell/tags). To get the installer for a version, open it from there (or from the Releases page) and download `MaroShell-Setup-<version>.exe` under *Assets*. The *Source code* archives are not the installer.
 
@@ -34,14 +42,16 @@ Download `MaroShell-Setup-<version>.exe` from the [Releases page](https://github
 ```
 npm install
 npm start        # run
-npm run dist     # build dist\MaroShell-Setup-<version>.exe
+npm run dist        # Windows: dist\MaroShell-Setup-<version>.exe
+npm run dist:linux  # Linux: dist/MaroShell-<version>-linux-x64.AppImage and .deb
+npm run smoke -- <path to the built executable>   # end-to-end check of a build
 ```
 
-Node 20+ and Windows. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Node 20+. Windows builds need Windows (the RDP helper is C#); Linux builds need a Linux machine with `python3`, `make` and `g++` (for `node-pty`). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Where your data lives
 
-`%APPDATA%\maroshell\` — `sessions.json` (secrets encrypted with Windows' per-user protection), `known_hosts.json`. Details and caveats in [SECURITY.md](SECURITY.md).
+`%APPDATA%\maroshell\` on Windows, `~/.config/maroshell/` on Linux — `sessions.json` (secrets encrypted with Windows' per-user protection, or the desktop keyring on Linux), `known_hosts.json`. Details and caveats in [SECURITY.md](SECURITY.md).
 
 ## Monitoring RDP hosts
 
@@ -52,10 +62,11 @@ The bar for RDP reads the remote Windows machine over WMI/WinRM with the saved R
 ## Known limitations
 
 - **X11 forwarding / built-in X server** is not included (WSL GUI apps work through WSLg).
-- **Mosh** needs `mosh` installed inside your WSL distribution.
+- **Mosh** needs `mosh` installed: inside your WSL distribution on Windows, on the machine itself on Linux.
 - **RDP** uses Windows' built-in RDP client control (`mstscax.dll`) hosted by a small helper, `rdphost.exe`, which is drawn as a borderless window over the tab. It is hidden automatically while a menu or dialog is open. Inside it, use Windows' own shortcuts (e.g. `Ctrl+Alt+End` for Ctrl+Alt+Del).
 - S3: folders cannot be renamed; deleting a whole bucket is intentionally unsupported.
-- Windows only for now. Not yet tested: serial devices, key/agent login against real servers, a full RDP/VNC desktop session on a real remote host.
+- **Linux differences:** RDP opens in its own FreeRDP window instead of inside the tab (Microsoft's RDP control only exists on Windows). *Monitoring an RDP host* needs the Windows version (it uses PowerShell); SSH hosts, including Windows servers over SSH, are monitored on both. *WSL sessions* are Windows-only. Without a keyring, saved passwords are stored unprotected and the session dialog says so.
+- Not yet tested: serial devices, key/agent login against real servers, a full RDP/VNC desktop session on a real remote host.
 
 ## License
 
@@ -69,4 +80,4 @@ Third-party components keep their own licenses: [THIRD_PARTY_NOTICES.md](THIRD_P
 
 ## Update notice
 
-On start, MaroShell makes one request to the GitHub Releases API to see whether a newer stable version exists, and shows a link in the status bar if so. Clicking it (after you confirm) downloads that release's installer, **verifies it against the SHA-256 checksum published in the same release**, installs it silently and restarts MaroShell. Nothing is installed without your click, and no data about you is sent. If you prefer to install manually, use the Releases page instead. To turn the check off, run `localStorage.setItem('noUpdateCheck','1')` in the developer console (Ctrl+Shift+I), or block `api.github.com`.
+On start, MaroShell makes one request to the GitHub Releases API to see whether a newer stable version exists, and shows a **⬆ Update** badge if so (and in **Settings → Check for updates…**). Clicking *Update now* (after you confirm) downloads that release's installer (on Linux, the AppImage), **verifies it against the SHA-256 checksum published in the same release**, installs it and restarts MaroShell. A `.deb` install cannot replace itself, so there the dialog links to the download. Nothing is installed without your click, and no data about you is sent. If you prefer to install manually, use the Releases page instead. To turn the check off, run `localStorage.setItem('noUpdateCheck','1')` in the developer console (Ctrl+Shift+I), or block `api.github.com`.

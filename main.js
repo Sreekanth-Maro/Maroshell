@@ -7,6 +7,11 @@ const os = require('os');
 const { spawn, execFile } = require('child_process');
 const { Client } = require('ssh2');
 const { WebSocketServer } = require('ws');
+const P = require('./platform');
+const { IS_WIN, IS_LINUX } = P;
+
+// AppImage: the chrome-sandbox helper cannot be setuid inside the image, so Chromium's sandbox is unavailable there (same as every Electron AppImage).
+if (IS_LINUX && process.env.APPIMAGE) app.commandLine.appendSwitch('no-sandbox');
 
 let win;
 const conns = new Map(); // tabId -> { kind, write(buf), resize(c,r), close(), sftp?, client? }
@@ -33,7 +38,7 @@ function createWindow() {
     width: 1380, height: 820, minWidth: 900, minHeight: 540,
     backgroundColor: '#000000', title: 'MaroShell',
     icon: path.join(__dirname, 'build', 'icon.png'),
-    titleBarStyle: 'hidden', titleBarOverlay: { color: '#000000', symbolColor: '#9aa4b2', height: 36 },
+    ...(IS_WIN ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#000000', symbolColor: '#9aa4b2', height: 36 } } : {}), // Linux keeps the desktop's own title bar
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
   });
   Menu.setApplicationMenu(null);
@@ -65,6 +70,7 @@ const dec = async s => {
   try { if (await safeStorage.isAsyncEncryptionAvailable()) return (await safeStorage.decryptStringAsync(buf)).result; } catch {}
   try { return safeStorage.decryptString(buf); } catch { return ''; }
 };
+ipcMain.handle('secure:info', () => { let ok = false, backend = IS_WIN ? 'dpapi' : ''; try { ok = safeStorage.isEncryptionAvailable(); if (IS_LINUX && safeStorage.getSelectedStorageBackend) backend = safeStorage.getSelectedStorageBackend(); } catch {} return { ok: ok && backend !== 'basic_text', backend }; });
 const undecryptable = async s => !!s && String(s).startsWith('enc:') && !(await dec(s));
 const readJson = (f, d, strict) => {
   let txt;
@@ -150,8 +156,9 @@ ipcMain.handle('update:check', async () => {
     const j = await r.json();
     if (!(j.tag_name && isNewer(j.tag_name, current))) { pendingUpdate = null; return { ok: true, available: false, current }; }
     const asset = re => (j.assets || []).find(a => re.test(a.name));
-    const exe = asset(/^MaroShell-Setup-.*\.exe$/), sums = asset(/^SHA256SUMS\.txt$/);
-    pendingUpdate = exe && sums ? { exe: exe.browser_download_url, sums: sums.browser_download_url } : null;
+    const exe = asset(P.updateAssetRe()), sums = asset(/^SHA256SUMS\.txt$/);
+    // Windows: the NSIS installer. Linux: only an AppImage can replace itself; a .deb install is updated from the release page.
+    pendingUpdate = exe && sums && (IS_WIN || process.env.APPIMAGE) ? { exe: exe.browser_download_url, sums: sums.browser_download_url } : null;
     const notes = String(j.body || '').replace(/\r/g, '').replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim().slice(0, 1500);
     return { ok: true, available: true, current, version: j.tag_name.replace(/^v/, ''), url: j.html_url, notes, canInstall: !!pendingUpdate };
   } catch (e) { return { ok: false, error: e.message }; }
@@ -182,6 +189,7 @@ function launchInstaller(installer) {
 }
 // Old downloaded installers are left in %TEMP% because the installer is still running when the app quits; tidy them up at start.
 function cleanOldInstallers() {
+  if (!IS_WIN) return;
   try { const t = app.getPath('temp'); for (const f of fs.readdirSync(t)) if (/^MaroShell-Setup-[\d.]+(-[\w.]+)?\.exe$/.test(f)) try { fs.unlinkSync(path.join(t, f)); } catch {} } catch {}
 }
 ipcMain.handle('update:install', async () => {
@@ -189,6 +197,15 @@ ipcMain.handle('update:install', async () => {
   if (!u || !u.exe || !u.sums || !u.exe.startsWith(UPDATE_PREFIX) || !u.sums.startsWith(UPDATE_PREFIX)) return { ok: false, error: 'no update is available' };
   if (!app.isPackaged) return { ok: false, error: 'one-click update works in the installed app only' };
   try {
+    if (IS_LINUX) { // AppImage: download next to the current file, verify, swap it in, relaunch once this process has exited
+      const target = process.env.APPIMAGE; if (!target) return { ok: false, error: 'this copy was not installed as an AppImage; download the update from the release page' };
+      const dest = target + '.new';
+      await downloadVerified(enet.fetch.bind(enet), u.exe, u.sums, dest, p => send('update:progress', p));
+      fs.chmodSync(dest, 0o755); fs.renameSync(dest, target);
+      spawn('/bin/sh', ['-c', 'sleep 3; exec "$0"', target], { detached: true, stdio: 'ignore', env: P.cleanEnv() }).unref();
+      setTimeout(() => app.quit(), 1000);
+      return { ok: true };
+    }
     const dest = path.join(app.getPath('temp'), path.basename(new URL(u.exe).pathname));
     await downloadVerified(enet.fetch.bind(enet), u.exe, u.sums, dest, p => send('update:progress', p));
     await launchInstaller(dest);
@@ -343,7 +360,7 @@ ipcMain.on('mon:stop', (_e, id) => stopExt(id));
 ipcMain.on('mon:start', (_e, id, cfg) => {
   stopExt(id); cfg = cfg || {}; const host = String(cfg.host || '');
   if (!/^[\w.\-:]+$/.test(host)) return;
-  if (cfg.type === 'rdp') startWinMon(id, host, cfg.username, cfg.password);
+  if (cfg.type === 'rdp') { if (IS_WIN) startWinMon(id, host, cfg.username, cfg.password); else send('mon:data', id, { error: 'Monitoring an RDP host needs MaroShell on Windows (it uses PowerShell). SSH hosts are monitored on every platform.' }); }
 });
 app.on('before-quit', () => { for (const id of [...extMons.keys()]) stopExt(id); });
 
@@ -517,20 +534,22 @@ function connectTelnet(tabId, cfg, resolve) {
 
 function connectLocal(tabId, cfg, resolve) {
   let pty; try { pty = require('node-pty'); } catch (e) { return resolve({ ok: false, error: 'Local terminal unavailable: ' + e.message }); }
-  let args = [];
+  let args = [], shell = cfg.shell;
   if (cfg.type === 'mosh') {
     if (!/^[\w.\-:]+$/.test(String(cfg.host || '')) || (cfg.username && !/^[\w.\-]+$/.test(cfg.username))) return resolve({ ok: false, error: 'Invalid host or username' });
-    cfg.shell = 'wsl.exe';
-    args = ['--', 'mosh']; if (Number(cfg.port) && Number(cfg.port) !== 22) args.push(`--ssh=ssh -p ${Number(cfg.port)}`);
-    args.push((cfg.username ? cfg.username + '@' : '') + cfg.host);
+    const m = []; if (Number(cfg.port) && Number(cfg.port) !== 22) m.push(`--ssh=ssh -p ${Number(cfg.port)}`);
+    m.push((cfg.username ? cfg.username + '@' : '') + cfg.host);
+    if (IS_WIN) { shell = 'wsl.exe'; args = ['--', 'mosh', ...m]; } else { shell = P.findExe(['mosh'], P.cleanEnv().PATH); args = m; if (!shell) return resolve({ ok: false, error: 'mosh is not installed (Debian/Ubuntu: sudo apt install mosh)' }); }
   }
   if (cfg.type === 'wsl') {
-    cfg.shell = 'wsl.exe';
+    if (!IS_WIN) return resolve({ ok: false, error: 'WSL only exists on Windows. Use a Local shell on Linux.' });
+    shell = 'wsl.exe';
     if (cfg.distro) { if (!/^[\w.\-]+$/.test(cfg.distro)) return resolve({ ok: false, error: 'Invalid distribution name' }); args = ['-d', cfg.distro]; }
   }
-  const shell = cfg.shell || (fs.existsSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')) ? 'powershell.exe' : 'cmd.exe');
+  if (!shell) shell = IS_WIN ? (fs.existsSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')) ? 'powershell.exe' : 'cmd.exe')
+    : (process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : (fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh'));
   try {
-    const p = pty.spawn(shell, args, { name: 'xterm-256color', cols: cfg.cols || 120, rows: cfg.rows || 30, cwd: os.homedir(), env: process.env });
+    const p = pty.spawn(shell, args, { name: 'xterm-256color', cols: cfg.cols || 120, rows: cfg.rows || 30, cwd: os.homedir(), env: IS_WIN ? process.env : P.cleanEnv() });
     conns.set(tabId, { kind: 'local', write: b => p.write(b.toString('utf8')), resize: (c, r) => { try { p.resize(c, r); } catch {} }, close: () => { try { p.kill(); } catch {} } });
     p.onData(d => send('ssh:data', tabId, Buffer.from(d, 'utf8').toString('binary')));
     p.onExit(() => { conns.delete(tabId); send('ssh:closed', tabId); });
@@ -551,9 +570,33 @@ function rdpApply(id) {
 }
 const rdpApplyAll = () => { for (const id of rdpState.keys()) rdpApply(id); };
 const rdpSend = (id, obj) => { const r = rdps.get(id); if (r && r.stdin.writable) try { r.stdin.write(JSON.stringify(obj) + '\n'); } catch {} };
+// Linux: Microsoft's RDP control does not exist, so hand the session to FreeRDP, which opens its own window.
+const frdp = new Map(); // leaf id -> FreeRDP child process
+function startFreerdp(id, cfg, rect) {
+  const env = P.cleanEnv(), bin = P.findExe(P.FREERDP_BINS, env.PATH);
+  if (!bin) return { ok: false, error: 'FreeRDP was not found. Install it, then reconnect (Debian/Ubuntu: sudo apt install freerdp3-x11 or freerdp2-x11; Fedora: sudo dnf install freerdp).' };
+  const user = String(cfg.username || ''), pw = String(cfg.password || '');
+  if (/[\r\n\0]/.test(user + pw)) return { ok: false, error: 'The user name or password contains a character RDP cannot use' };
+  const sf = (win && screen.getDisplayMatching(win.getBounds()).scaleFactor) || 1;
+  const args = P.freerdpArgs({ host: String(cfg.host), port: Number(cfg.port) || 3389, user, password: pw, title: 'MaroShell - ' + String(cfg.name || cfg.host).replace(/[\r\n]/g, ' '),
+    w: Math.max(800, Math.round((rect && rect.w || 1280) * sf)), h: Math.max(600, Math.round((rect && rect.h || 720) * sf)), major: P.freerdpMajor(bin, require('child_process').execFileSync) });
+  const child = spawn(bin, ['/args-from:stdin'], { stdio: ['pipe', 'ignore', 'pipe'], env });
+  child.stdin.on('error', () => {}); child.stdin.end(args.join('\n') + '\n');
+  frdp.set(id, child); send('rdp:event', id, { ev: 'state', state: 'connecting' });
+  let err = ''; child.stderr.on('data', d => { err = (err + d.toString('utf8')).slice(-2000); });
+  const alive = setTimeout(() => { if (frdp.get(id) === child) send('rdp:event', id, { ev: 'state', state: 'connected', text: 'The remote desktop is open in its own window (FreeRDP). Close that window to disconnect.' }); }, 3000);
+  child.on('error', e => { clearTimeout(alive); if (frdp.get(id) === child) { frdp.delete(id); send('rdp:event', id, { ev: 'state', state: 'failed', text: 'Could not start FreeRDP: ' + e.message }); } });
+  child.on('exit', code => {
+    clearTimeout(alive); if (frdp.get(id) !== child) return; frdp.delete(id);
+    let last = (err.trim().split('\n').filter(Boolean).pop() || '').replace(/\x1b\[[0-9;]*m/g, ''); if (pw) last = last.split(pw).join('***');
+    send('rdp:event', id, code === 0 || !last ? { ev: 'state', state: 'disconnected', text: '' } : { ev: 'state', state: 'failed', text: last.slice(0, 300) });
+  });
+  return { ok: true };
+}
 ipcMain.handle('rdp:start', (_e, id, cfg, rect) => {
   const host = String(cfg.host || '');
   if (!/^[\w.\-:]+$/.test(host)) return { ok: false, error: 'Invalid host' };
+  if (!IS_WIN) return startFreerdp(id, cfg, rect);
   if (!fs.existsSync(rdpExe())) return { ok: false, error: 'rdphost.exe is missing (run: npm run build:rdp)' };
   const hwnd = win.getNativeWindowHandle().readBigUInt64LE(0).toString();
   const child = spawn(rdpExe(), ['--parent', hwnd], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
@@ -574,11 +617,12 @@ ipcMain.handle('rdp:start', (_e, id, cfg, rect) => {
   return { ok: true };
 });
 ipcMain.on('rdp:cmd', (_e, id, obj) => {
+  if (!IS_WIN) return; // FreeRDP owns its window
   if (obj && obj.cmd === 'bounds') { rdpState.set(id, { rect: { x: obj.x, y: obj.y, w: obj.w, h: obj.h }, visible: !!obj.visible }); rdpApply(id); }
   else rdpSend(id, obj);
 });
-ipcMain.on('rdp:close', (_e, id) => { rdpState.delete(id); const r = rdps.get(id); if (r) { rdpSend(id, { cmd: 'close' }); rdps.delete(id); setTimeout(() => { try { r.kill(); } catch {} }, 1500); } });
-app.on('before-quit', () => { for (const r of rdps.values()) try { r.kill(); } catch {} });
+ipcMain.on('rdp:close', (_e, id) => { const f = frdp.get(id); if (f) { frdp.delete(id); try { f.kill(); } catch {} } rdpState.delete(id); const r = rdps.get(id); if (r) { rdpSend(id, { cmd: 'close' }); rdps.delete(id); setTimeout(() => { try { r.kill(); } catch {} }, 1500); } });
+app.on('before-quit', () => { for (const r of rdps.values()) try { r.kill(); } catch {} for (const f of frdp.values()) try { f.kill(); } catch {} });
 
 ipcMain.handle('ssh:connect', (_e, tabId, cfg) => new Promise(resolve => {
   const type = cfg.type || 'ssh';

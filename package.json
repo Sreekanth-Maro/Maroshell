@@ -1,14 +1,17 @@
 {
   "name": "maroshell",
-  "version": "2.2.2",
-  "description": "MaroShell - SSH, SFTP, VNC, RDP and WSL terminal client for Windows",
+  "version": "2.3.0",
+  "description": "MaroShell - SSH, SFTP, VNC, RDP and local terminal client for Windows and Linux",
   "main": "main.js",
   "author": "MaroConnect",
   "scripts": {
     "start": "electron .",
     "dist": "node tools/build-rdphost.js && electron-builder --win nsis --publish never",
+    "dist:win": "node tools/build-rdphost.js && electron-builder --win nsis --publish never",
+    "dist:linux": "electron-builder --linux AppImage deb --publish never",
     "icon": "electron tools/makeicon.js",
-    "build:rdp": "node tools/build-rdphost.js"
+    "build:rdp": "node tools/build-rdphost.js",
+    "smoke": "node tools/smoke.js"
   },
   "build": {
     "appId": "com.maroshell.app",
@@ -16,6 +19,7 @@
     "npmRebuild": false,
     "files": [
       "main.js",
+      "platform.js",
       "preload.js",
       "renderer/**/*",
       "build/icon.png",
@@ -27,7 +31,13 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "build/icon.ico"
+      "icon": "build/icon.ico",
+      "extraResources": [
+        {
+          "from": "build/rdphost.exe",
+          "to": "rdphost.exe"
+        }
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -45,12 +55,27 @@
     "directories": {
       "output": "dist"
     },
-    "extraResources": [
-      {
-        "from": "build/rdphost.exe",
-        "to": "rdphost.exe"
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "build/icon-512.png",
+      "category": "Network",
+      "maintainer": "MaroConnect <Sreekanth-Maro@users.noreply.github.com>",
+      "synopsis": "SSH, SFTP, RDP and VNC terminal client",
+      "description": "MaroShell is a tabbed SSH/SFTP/RDP/VNC/FTP/S3/serial terminal client with remote monitoring, split panes, macros and session logging.",
+      "executableName": "maroshell",
+      "artifactName": "MaroShell-${version}-linux-x64.${ext}",
+      "desktop": {
+        "entry": {
+          "Name": "MaroShell",
+          "Comment": "SSH, SFTP, RDP and VNC terminal client",
+          "Categories": "Network;RemoteAccess;TerminalEmulator;",
+          "Keywords": "ssh;sftp;rdp;vnc;terminal;"
+        }
       }
-    ]
+    }
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1189.0",

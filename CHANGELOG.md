@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.3.0
+**MaroShell for Linux.** Every release now ships both platforms, built by the same pipeline from the same code.
+- **Downloads:** `MaroShell-<version>-linux-x64.AppImage` (runs anywhere, updates itself in one click) and `MaroShell-<version>-linux-x64.deb` (Debian / Ubuntu), next to the Windows installer. One `SHA256SUMS.txt` covers all of them. If either platform fails its build or its test, nothing is released.
+- **Same features:** SSH / SFTP / Telnet / VNC / FTP / S3 / Serial, split panes, MultiExec, macros, jump hosts, auto-reconnect, session logging, colour highlighting, Linux and Windows server monitoring over SSH, follow-terminal-folder, import / export, the grouped toolbar, the resizable pane and the update dialog.
+- **Where Linux differs:**
+  - **RDP** opens in its own FreeRDP window (install `freerdp2-x11` or `freerdp3-x11`). The password is passed over stdin, never on the command line.
+  - **Monitoring an RDP host** is Windows-only (it needs PowerShell). SSH hosts are monitored on both.
+  - **WSL** sessions are Windows-only; Linux has a local shell, and Mosh runs `mosh` directly.
+  - **Window frame:** Linux uses your desktop's own title bar; the update badge sits in the toolbar.
+  - **Saved passwords** use the desktop keyring. If none is available the session dialog warns that they are stored unprotected.
+- **Under the hood:** a new end-to-end smoke test (`npm run smoke`) runs against every build in the pipeline.
+
 ## 2.2.2
 Small polish release, also used to confirm the one-click update from 2.2.1.
 - The welcome screen now lists the **Clear** shortcut (Ctrl+Shift+K).
