@@ -161,9 +161,9 @@ $('dlgOk').onclick = async () => { const s = await saveDlg(); if (s) connect(s);
 $('dlgTmp').onclick = () => { const s = readDlg(); if (!valid(s)) return; $('modal').classList.add('hidden'); connect(s); };
 $('btnNew').onclick = () => openDlg(null);
 $('btnLocal').onclick = () => connect({ type: 'local', name: 'Local shell' });
-$('btnRefresh').onclick = () => { status = {}; renderTree(); setStatus('Checking connectivity…'); checkAll().then(() => setStatus('Connectivity checked')); };
-$('btnExport').onclick = async () => { try { const r = await api.sessions.export(); if (r?.error) setStatus(r.error); else if (r && r.count != null) setStatus(`Exported ${r.count} sessions`); } catch (e) { setStatus('Export failed: ' + e.message); } };
-$('btnImport').onclick = async () => { try { const r = await api.sessions.import(); if (r?.error) setStatus(r.error); else if (r?.count != null) { setStatus(`Imported ${r.count} sessions`); loadSessions(); } } catch (e) { setStatus('Import failed: ' + e.message); } };
+const recheck = () => { status = {}; renderTree(); setStatus('Checking connectivity…'); checkAll().then(() => setStatus('Connectivity checked')); };
+const doExport = async () => { try { const r = await api.sessions.export(); if (r?.error) setStatus(r.error); else if (r && r.count != null) setStatus(`Exported ${r.count} sessions`); } catch (e) { setStatus('Export failed: ' + e.message); } };
+const doImport = async () => { try { const r = await api.sessions.import(); if (r?.error) setStatus(r.error); else if (r?.count != null) { setStatus(`Imported ${r.count} sessions`); loadSessions(); } } catch (e) { setStatus('Import failed: ' + e.message); } };
 
 // ---------- workspaces (tabs) holding split leaves ----------
 const wsps = new Map(); let activeWs = null, wsSeq = 0;
@@ -590,8 +590,7 @@ function splitMenu(dir, e) {
 }
 function quickSplit(dir) { const cur = activeId && tabs.get(activeId); if (cur) connect(cur.cfg, dir); else setStatus('Open a session first'); }
 const btnPos = b => { const r = b.getBoundingClientRect(); return { clientX: r.left, clientY: r.bottom }; };
-$('btnSplitH').onclick = () => splitMenu('h', btnPos($('btnSplitH')));
-$('btnSplitV').onclick = () => splitMenu('v', btnPos($('btnSplitV')));
+$('btnSplit').onclick = () => { const p = btnPos($('btnSplit')); menu(p, [['Split right ┃  (same session)', () => quickSplit('h')], ['Split down ━  (same session)', () => quickSplit('v')], ['Split right with…', () => splitMenu('h', p)], ['Split down with…', () => splitMenu('v', p)]]); };
 
 // ---------- macros ----------
 let rec = null, macroSel = -1;
@@ -700,7 +699,6 @@ $('btnSftp').onclick = () => { const t = tabs.get(activeId); if (t && t.cfg.type
 $('btnSplitCopy').onclick = copySel; $('btnPaste').onclick = pasteClip;
 $('btnMulti').onclick = () => { multiExec = !multiExec; $('btnMulti').classList.toggle('on', multiExec); setStatus(multiExec ? 'MultiExec ON: input goes to all open tabs' : 'MultiExec off'); };
 const zoom = d => { fontSize = Math.max(8, Math.min(36, fontSize + d)); for (const t of tabs.values()) { if (!t.term) continue; t.term.options.fontSize = fontSize; try { t.fit.fit(); } catch {} } };
-$('btnZoomIn').onclick = () => zoom(1); $('btnZoomOut').onclick = () => zoom(-1);
 const toggleFind = () => { $('findbar').classList.toggle('hidden'); if (!$('findbar').classList.contains('hidden')) $('findInput').focus(); };
 $('btnFind').onclick = toggleFind; $('findClose').onclick = toggleFind;
 $('findInput').onkeydown = e => { const t = tabs.get(activeId); if (e.key === 'Enter' && t && t.search) e.shiftKey ? t.search.findPrevious(e.target.value) : t.search.findNext(e.target.value); };
@@ -745,7 +743,7 @@ function renderUpd() {
   $('updBar').firstElementChild.style.width = (s === 'installing' ? 100 : upd.pct) + '%';
   updPill.classList.toggle('hidden', !(upd.info && (s === 'available' || s === 'downloading' || s === 'installing' || s === 'install-error')));
   if (upd.info) updPill.textContent = '⬆ Update ' + upd.info.version;
-  $('btnUpdate').classList.toggle('rec', !updPill.classList.contains('hidden'));
+  $('btnSettings').classList.toggle('rec', !updPill.classList.contains('hidden'));
 }
 async function checkUpdates() {
   upd.state = 'checking'; renderUpd();
@@ -768,6 +766,38 @@ updMain.onclick = async () => {
 };
 $('updPage').onclick = () => upd.info && api.update.open(upd.info.url);
 $('updClose').onclick = () => $('updModal').classList.add('hidden');
-updPill.onclick = openUpd; $('sver').onclick = openUpd; $('btnUpdate').onclick = openUpd;
+updPill.onclick = openUpd; $('sver').onclick = openUpd; 
 api.update.onProgress(p => { if (upd.state === 'downloading') { upd.pct = p; renderUpd(); } });
 if (localStorage.getItem('noUpdateCheck') !== '1') setTimeout(async () => { const r = await api.update.check(); if (r && r.ok) { if (r.available) { upd.state = 'available'; upd.info = r; } else upd.state = 'uptodate'; upd.checkedAt = new Date(); renderUpd(); } }, 4000);
+
+// ---------- toolbar groups: Import/Export + Settings menus ----------
+$('btnIO').onclick = () => menu(btnPos($('btnIO')), [['⇩ Import sessions…', doImport], ['⇧ Export sessions…', doExport]]);
+$('btnSettings').onclick = () => {
+  const p = btnPos($('btnSettings')), right = localStorage.sideRight === '1';
+  p.clientX = $('btnSettings').getBoundingClientRect().right - 220;
+  menu(p, [
+    [upd.info && ['available', 'downloading', 'installing', 'install-error'].includes(upd.state) ? '⬆ Update available: ' + upd.info.version : '⬆ Check for updates…', openUpd],
+    ['⟳ Re-check session connectivity', recheck],
+    ['A+  Larger terminal font', () => zoom(1)], ['A−  Smaller terminal font', () => zoom(-1)], ['A   Reset font size', () => zoom(14 - fontSize)],
+    [right ? '⇤ Move session pane to the left' : '⇥ Move session pane to the right', () => { localStorage.sideRight = right ? '0' : '1'; applySide(); refitAll(); }],
+    ['↔ Reset session pane width', () => { localStorage.removeItem('sideW'); applySide(); refitAll(); }],
+    ['Open log folder', () => api.log.openFolder()],
+    ['About MaroShell…', openUpd]
+  ]);
+};
+
+// ---------- session pane: drag to resize, dock left/right ----------
+function applySide() {
+  const w = Math.max(180, Math.min(600, +localStorage.sideW || 270));
+  $('side').style.width = w + 'px'; $('main').classList.toggle('sideR', localStorage.sideRight === '1');
+}
+function refitAll() { setTimeout(() => { for (const t of tabs.values()) try { t.fit?.fit(); } catch {} }, 30); }
+$('sideSplit').onpointerdown = e => {
+  e.preventDefault();
+  const right = localStorage.sideRight === '1', x0 = e.clientX, w0 = $('side').offsetWidth; document.body.classList.add('dragging');
+  const mv = ev => { localStorage.sideW = Math.max(180, Math.min(600, w0 + (ev.clientX - x0) * (right ? -1 : 1))); applySide(); };
+  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); document.body.classList.remove('dragging'); refitAll(); };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+};
+$('sideSplit').ondblclick = () => { localStorage.removeItem('sideW'); applySide(); refitAll(); };
+applySide();

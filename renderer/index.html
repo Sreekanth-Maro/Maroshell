@@ -13,33 +13,31 @@
   <button id="btnNew" title="New session (Ctrl+N, or Ctrl+Shift+N in a terminal)"><span class="ic">＋</span>Session</button>
   <button id="btnLocal" title="Local terminal (Ctrl+T, or Ctrl+Shift+T in a terminal)"><span class="ic">❯_</span>Local</button>
   <span class="sep"></span>
-  <button id="btnSplitH" title="Split right (Ctrl+Shift+D)"><span class="ic">◫</span>Split ┃</button>
-  <button id="btnSplitV" title="Split down (Ctrl+Shift+E)"><span class="ic">⬓</span>Split ━</button>
-  <button id="btnMacros" title="Macros: record / play"><span class="ic">⏺</span>Macros</button>
-  <span class="sep"></span>
-  <button id="btnMon" title="Remote monitoring bar: CPU, memory, network, uptime, disks (Linux servers)"><span class="ic">📈</span>Monitor</button>
+  <button id="btnSplit" class="dd" title="Split the terminal: right (Ctrl+Shift+D) or down (Ctrl+Shift+E)"><span class="ic">◫</span>Split</button>
+  <button id="btnMacros" class="dd" title="Macros: record / play"><span class="ic">⏺</span>Macros</button>
   <button id="btnSftp" title="Toggle SFTP browser"><span class="ic">📁</span>SFTP</button>
-  <button id="btnSplitCopy" title="Copy (Ctrl+Shift+C)"><span class="ic">⧉</span>Copy</button>
-  <button id="btnPaste" title="Paste (Ctrl+Shift+V)"><span class="ic">📋</span>Paste</button>
-  <button id="btnClear" title="Clear the terminal screen and scrollback (Ctrl+Shift+K)"><span class="ic">⌫</span>Clear</button>
+  <span class="sep"></span>
+  <div class="grp" title="Clipboard and screen">
+    <button id="btnSplitCopy" title="Copy (Ctrl+Shift+C)"><span class="ic">⧉</span>Copy</button>
+    <button id="btnPaste" title="Paste (Ctrl+Shift+V)"><span class="ic">📋</span>Paste</button>
+    <button id="btnClear" title="Clear the terminal screen and scrollback (Ctrl+Shift+K)"><span class="ic">⌫</span>Clear</button>
+  </div>
+  <span class="sep"></span>
   <button id="btnLog" title="Log this terminal to a text file (Documents\MaroShell Logs)"><span class="ic">⏺</span>Log</button>
   <button id="btnFind" title="Find (Ctrl+Shift+F)"><span class="ic">⌕</span>Find</button>
   <button id="btnMulti" title="MultiExec: type once, send to ALL tabs"><span class="ic">⚡</span>MultiExec</button>
   <span class="sep"></span>
-  <button id="btnZoomOut"><span class="ic">A−</span>Font</button>
-  <button id="btnZoomIn"><span class="ic">A+</span>Font</button>
-  <button id="btnRefresh" title="Re-check connectivity of all sessions"><span class="ic">⟳</span>Check</button>
-  <button id="btnImport" title="Import sessions"><span class="ic">⇩</span>Import</button>
-  <button id="btnExport" title="Export sessions"><span class="ic">⇧</span>Export</button>
-  <span class="sep"></span>
-  <button id="btnUpdate" title="Check for updates / About MaroShell"><span class="ic">⬆</span>Updates</button>
+  <button id="btnIO" class="dd" title="Import or export your saved sessions"><span class="ic">⇅</span>Import / Export</button>
+  <button id="btnSettings" class="dd" title="Settings: updates, font size, connectivity check, side pane"><span class="ic">⚙</span>Settings</button>
 </div>
 <div id="main">
   <div id="side">
     <input id="quick" placeholder="Quick connect... (filter, or user@host:port)" spellcheck="false">
     <div id="sessList"></div>
+    <div id="ribbon"><button id="btnMon" title="Remote monitoring bar: CPU, memory, network, uptime, disks (SSH and RDP hosts)"><span class="ic">📈</span>Monitor<span class="sw"></span></button></div>
     <div id="legend"><span class="d on"></span>online <span class="d off"></span>offline <span class="d"></span>unknown</div>
   </div>
+  <div id="sideSplit" title="Drag to resize · double-click to reset"></div>
   <div id="work">
     <div id="tabs"></div>
     <div id="panes">

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.0
+**A tidier toolbar and a movable session pane.**
+- **Split** is now one dropdown: split right or down, with the same session or pick another.
+- **Copy, Paste and Clear** sit together as one group.
+- **Import / Export** are one dropdown.
+- New **⚙ Settings** menu holds: check for updates (the button blinks when one is available), re-check connectivity, font size (larger / smaller / reset), move the session pane left or right, reset its width, open the log folder, and About. The separate Updates, Check and Font buttons are gone.
+- **Monitor** moved out of the toolbar to a small switch above the online / offline / unknown legend at the bottom of the session pane.
+- The **session pane can be resized** by dragging its edge (double-click the edge to reset) and **docked to the left or right** from Settings. Both are remembered.
+
 ## 2.1.3
 **Clear screen:** a new **Clear** toolbar button (also `Ctrl+Shift+K`, and in the tab and pane right-click menus) wipes the active terminal's screen and scrollback. It only clears what you see, so running programs and the shell are not touched.
 

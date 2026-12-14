@@ -112,4 +112,24 @@ button,input,select,textarea{font-family:inherit}
 
 #btnLog.rec{box-shadow:inset 0 -2px 0 #ff4d6d}#btnLog.rec .ic{color:#ff4d6d;animation:blink 1.2s infinite}@keyframes blink{50%{opacity:.35}}
 
-#btnUpdate.rec{box-shadow:inset 0 -2px 0 #7c5cff}#btnUpdate.rec .ic{color:#7c5cff;animation:blink 1.2s infinite}
+#btnSettings.rec{box-shadow:inset 0 -2px 0 #7c5cff}#btnSettings.rec .ic{color:#7c5cff;animation:blink 1.2s infinite}
+
+#toolbar #btnSettings{margin-left:auto}
+#toolbar .dd>.ic::after{content:" ▾";font-size:9px;color:#6b7690}
+#toolbar .grp{display:flex;border:1px solid #1d2335;border-radius:8px;overflow:hidden;background:#05060a}
+#toolbar .grp button{border-radius:0;border:none;border-right:1px solid #161b2a}
+#toolbar .grp button:last-child{border-right:none}
+#sideSplit{width:5px;cursor:col-resize;background:transparent;flex:none;transition:background .15s}
+#sideSplit:hover,body.dragging #sideSplit{background:var(--a1);opacity:.5}
+body.dragging{user-select:none;cursor:col-resize}
+#main.sideR{flex-direction:row-reverse}
+#main.sideR #side{border-right:none;border-left:1px solid var(--line)}
+#ribbon{padding:5px 8px;border-top:1px solid var(--line);background:#05060a}
+#ribbon button{width:100%;display:flex;align-items:center;gap:8px;background:#0a0d16;border:1px solid #1d2335;color:#9aa4b8;border-radius:7px;padding:4px 10px;font-size:12px;cursor:pointer}
+#ribbon button:hover{border-color:#2b3550;color:#fff}
+#ribbon .ic{color:var(--a1)}
+#ribbon .sw{margin-left:auto;width:26px;height:14px;border-radius:8px;background:#232a3d;position:relative;transition:.15s}
+#ribbon .sw::after{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:#7b86a0;transition:.15s}
+#ribbon button.on{color:#fff;border-color:#1b6f7c}
+#ribbon button.on .sw{background:linear-gradient(135deg,#00b7cc,#6d3df0)}
+#ribbon button.on .sw::after{left:14px;background:#fff}
