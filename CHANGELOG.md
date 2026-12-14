@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.2
+Small polish release, also used to confirm the one-click update from 2.2.1.
+- The welcome screen now lists the **Clear** shortcut (Ctrl+Shift+K).
+
 ## 2.2.1
 **Fix: one-click update closed the app but did not install or reopen it.**
 - The updater no longer uses a hidden PowerShell helper (which antivirus and endpoint-protection tools can silently block). It now runs the installer directly, silently, and the installer starts the new version when it finishes.
