@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.4.2
+**Linux RDP: clear error messages.** When the Windows PC drops the connection, the error screen now shows the real FreeRDP error lines (not just the last one) and a plain hint for the usual causes: wrong user name or password, an account not allowed to use Remote Desktop, an unreachable port, or a certificate problem.
+
 ## 2.4.1
 **Linux: fixes RDP failing with `GLIBC_2.43 not found`.** 2.4.0 bundled a system library (`libmvec`) built on a newer Linux than most desktops use, so FreeRDP could not start.
 - The bundle now leaves all glibc libraries to the system, and the Linux build is pinned to Ubuntu 24.04.

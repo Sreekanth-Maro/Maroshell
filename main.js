@@ -632,8 +632,8 @@ function startFreerdp(id, cfg, rect) {
   child.on('error', e => { clearTimeout(alive); if (frdp.get(id) === child) { frdp.delete(id); send('rdp:event', id, { ev: 'state', state: 'failed', text: 'Could not start FreeRDP: ' + e.message }); } });
   child.on('exit', code => {
     clearTimeout(alive); if (frdp.get(id) !== child) return; frdp.delete(id);
-    let last = (err.trim().split('\n').filter(Boolean).pop() || '').replace(/\x1b\[[0-9;]*m/g, ''); if (pw) last = last.split(pw).join('***');
-    send('rdp:event', id, code === 0 || !last ? { ev: 'state', state: 'disconnected', text: '' } : { ev: 'state', state: 'failed', text: last.slice(0, 300) });
+    const ex = P.freerdpExplain(err, pw), last = ex.text || (err.replace(/\x1b\[[0-9;]*m/g, '').trim().split('\n').filter(Boolean).pop() || '');
+    send('rdp:event', id, code === 0 || !last ? { ev: 'state', state: 'disconnected', text: '' } : { ev: 'state', state: 'failed', text: last.slice(0, 600) });
   });
   return { ok: true };
 }

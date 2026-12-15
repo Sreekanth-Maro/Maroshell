@@ -44,6 +44,20 @@ function freerdpArgs({ host, port, user, password, title, w, h, major }) {
   return a;
 }
 
+// Turns FreeRDP's stderr into something readable: the error lines without timestamps/pids, plus a plain hint for the usual causes.
+function freerdpExplain(err, secret) {
+  let t = String(err || '').replace(/\x1b\[[0-9;]*m/g, ''); if (secret) t = t.split(secret).join('***');
+  const lines = t.split('\n').map(l => l.trim()).filter(l => /\[(ERROR|WARN|FATAL)\]/.test(l))
+    .map(l => l.replace(/^\[[^\]]*\]\s*\[\d+:[0-9a-f]+\]\s*/, '').replace(/^\[(ERROR|WARN|FATAL)\]\[[^\]]*\]\s*-?\s*/, ''));
+  const uniq = [...new Set(lines)].slice(-4);
+  let hint = '';
+  if (/LOGON_FAILURE|ACCESS_DENIED|WRONG_PASSWORD|AUTHENTICATION|logon/i.test(t)) hint = 'Windows rejected the user name or password. Check them, and try DOMAIN\\user if the PC is on a domain.';
+  else if (/CONNECT_CANCELLED|CERT|certificate/i.test(t)) hint = 'The server certificate was not accepted.';
+  else if (/TRANSPORT_FAILED|DNS|unreachable|refused|timed out|CONNECT_FAILED/i.test(t)) hint = 'Could not reach the RDP port. Check the address, that Remote Desktop is enabled on the PC, and that port 3389 is not blocked.';
+  else if (/transport_check_fds|STATE_RUN_FAILED|SECURITY|NLA|CredSSP/i.test(t)) hint = 'The PC closed the connection while signing in. Usually this means the user name or password was wrong, the account is not allowed to use Remote Desktop, or the PC requires a different security mode.';
+  return { text: (hint ? hint + ' ' : '') + (uniq.length ? 'Details: ' + uniq.join(' | ') : ''), hint };
+}
+
 // How to install FreeRDP on this machine: the package manager that exists, and the package it should ask for.
 // has(name) tells whether a program is on PATH; aptHasV3 whether apt offers freerdp3-x11 (otherwise freerdp2-x11).
 function freerdpInstallPlan(has, aptHasV3) {
@@ -58,4 +72,4 @@ function freerdpInstallPlan(has, aptHasV3) {
 const UPDATE_ASSET = { exe: /^MaroShell-Setup-.*\.exe$/, appimage: /^MaroShell-.*-linux-x64\.AppImage$/, deb: /^MaroShell-.*-linux-x64\.deb$/ };
 const updateAssetRe = kind => UPDATE_ASSET[kind];
 
-module.exports = { IS_WIN, IS_LINUX, cleanEnv, findExe, FREERDP_BINS, freerdpMajor, freerdpArgs, freerdpInstallPlan, updateAssetRe };
+module.exports = { IS_WIN, IS_LINUX, cleanEnv, findExe, FREERDP_BINS, freerdpMajor, freerdpArgs, freerdpExplain, freerdpInstallPlan, updateAssetRe };
