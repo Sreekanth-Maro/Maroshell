@@ -12,8 +12,10 @@ const { IS_WIN, IS_LINUX } = P;
 
 // AppImage: the chrome-sandbox helper cannot be setuid inside the image, so Chromium's sandbox is unavailable there (same as every Electron AppImage).
 if (IS_LINUX && process.env.APPIMAGE) app.commandLine.appendSwitch('no-sandbox');
-// Linux: run on X11 (through XWayland on Wayland desktops) so the FreeRDP window can be embedded inside ours
-if (IS_LINUX && process.env.DISPLAY && !process.env.MARO_NATIVE_OZONE) app.commandLine.appendSwitch('ozone-platform', 'x11');
+// Linux: the RDP window can only be embedded when we run on X11. A Wayland session keeps Electron's native Wayland mode (forcing XWayland
+// left the window blank on machines without GPU acceleration); set MARO_FORCE_X11=1 to opt in to XWayland anyway.
+if (IS_LINUX && process.env.DISPLAY && process.env.MARO_FORCE_X11) app.commandLine.appendSwitch('ozone-platform', 'x11');
+const ON_X11 = () => !!process.env.DISPLAY && (!!process.env.MARO_FORCE_X11 || (!process.env.WAYLAND_DISPLAY && process.env.XDG_SESSION_TYPE !== 'wayland'));
 
 let win;
 const conns = new Map(); // tabId -> { kind, write(buf), resize(c,r), close(), sftp?, client? }
@@ -633,7 +635,7 @@ const xdo = args => new Promise(res => {
 });
 const frWin = new Map(); // leaf id -> { xid, sig, q, focused }
 const topXid = () => { try { const b = win.getNativeWindowHandle(); return String(b.length >= 8 ? b.readBigUInt64LE(0) : b.readUInt32LE(0)); } catch { return ''; } };
-const canEmbed = () => IS_LINUX && !!process.env.DISPLAY && !process.env.MARO_NATIVE_OZONE && process.env.MARO_RDP_WINDOW !== 'separate' && !!xdotoolBin(P.cleanEnv()) && !!win && !win.isDestroyed() && !!topXid();
+const canEmbed = () => IS_LINUX && ON_X11() && process.env.MARO_RDP_WINDOW !== 'separate' && !!xdotoolBin(P.cleanEnv()) && !!win && !win.isDestroyed() && !!topXid();
 // page (CSS) pixels -> X pixels inside our window
 function frPhys(r) {
   const k = ((win && screen.getDisplayMatching(win.getBounds()).scaleFactor) || 1) * (win ? win.webContents.getZoomFactor() : 1);

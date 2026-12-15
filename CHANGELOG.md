@@ -1,11 +1,18 @@
 # Changelog
 
+## 2.4.4
+**Linux: fixes the app not opening (invisible window) on Wayland desktops without GPU acceleration.** 2.4.3 forced MaroShell to run through XWayland, and on such machines (for example a virtual machine) the window never drew.
+- MaroShell no longer forces XWayland. It starts the same way as 2.4.2 did.
+- RDP is embedded in the tab when you are in an X11 session (on Ubuntu pick "Ubuntu on Xorg" at the login screen). On a Wayland session RDP opens in its own window, as in 2.4.2.
+- Want to try the embed on Wayland anyway? Start MaroShell with `MARO_FORCE_X11=1`.
+- 2.4.3 is now marked as broken for Wayland; install 2.4.4 over it.
+
 ## 2.4.3
 **Linux: RDP now opens inside the tab, like on Windows.** The remote desktop is embedded in the session pane instead of a separate window.
 - It follows the pane when you resize the window, drag the side pane, or switch tabs, and it hides behind menus and dialogs.
 - Keystrokes go to the remote desktop while the pointer is over it; the pane also becomes the active one.
 - If the window cannot be embedded (no X11 display), it opens in its own window as before.
-- On Wayland desktops MaroShell now runs through XWayland so the embedding works. Set `MARO_NATIVE_OZONE=1` to opt out (RDP then opens in its own window).
+- (2.4.3 also forced XWayland on Wayland desktops; that broke the window on machines without GPU acceleration and was removed in 2.4.4.)
 - Linux downloads now also carry `xdotool` (BSD-3-Clause), which places the RDP window. Tested against a real RDP server at normal and 2x display scaling.
 
 ## 2.4.2
