@@ -68,6 +68,7 @@ app.on('exit', c => { if (c) { console.log('app exited early with code', c); } }
     ok('bundled FreeRDP ran and reported a connection failure', /failed/.test(st), st + ' ' + lastText);
     ok('it was not a missing-library or start-up failure', !/error while loading|cannot open shared object|Could not start|not installed/i.test(lastText), lastText);
     const bin = path.join(path.dirname(exe), 'resources', 'freerdp', 'bin', 'xfreerdp3');
+    if (!/AppImage$/.test(exe)) ok('xdotool (places the embedded RDP window) is inside the app', fs.existsSync(path.join(path.dirname(bin), 'xdotool')), bin);
     if (!/AppImage$/.test(exe)) ok('xfreerdp3 and its libraries are inside the app', fs.existsSync(bin) && fs.readdirSync(path.join(path.dirname(bin), '..', 'lib')).length > 20, bin);
   } else if (linux) {
     ok('RDP hands off to FreeRDP', r.ok === true, JSON.stringify(r));
@@ -75,6 +76,8 @@ app.on('exit', c => { if (c) { console.log('app exited early with code', c); } }
     ok('RDP reports connected', (await ev('JSON.stringify(window.__rdp)')).includes('connected'), await ev('JSON.stringify(window.__rdp)'));
     const args = fs.existsSync(argsFile) ? fs.readFileSync(argsFile, 'utf8').split('\n') : [];
     ok('FreeRDP got host, user, cert and size on stdin', ['/v:rdp.test:3389', '/u:tester', '/cert:tofu'].every(a => args.includes(a)) && args.some(a => /^\/size:\d+x\d+$/.test(a)), args.join(' '));
+    const hasXdo = require('child_process').spawnSync('xdotool', ['--version'], { env }).status === 0;
+    if (hasXdo) ok('RDP is embedded: FreeRDP is parented into the app window and placed on the pane', args.some(a => /^\/parent-window:\d+$/.test(a)) && args.some(a => /^\/window-position:\d+x\d+$/.test(a)), args.join(' '));
     ok('password goes over stdin, never on the command line', args.includes('/p:p@ss:w0rd') && !(fs.existsSync(argsFile + '.argv') && /w0rd/.test(fs.readFileSync(argsFile + '.argv', 'utf8'))));
     await ev('api.rdp.close("smoke-rdp")'); await sleep(500);
     // FreeRDP missing: the app must explain and show the install command instead of failing silently

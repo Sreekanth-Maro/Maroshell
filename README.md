@@ -65,7 +65,7 @@ The bar for RDP reads the remote Windows machine over WMI/WinRM with the saved R
 - **Mosh** needs `mosh` installed: inside your WSL distribution on Windows, on the machine itself on Linux.
 - **RDP** uses Windows' built-in RDP client control (`mstscax.dll`) hosted by a small helper, `rdphost.exe`, which is drawn as a borderless window over the tab. It is hidden automatically while a menu or dialog is open. Inside it, use Windows' own shortcuts (e.g. `Ctrl+Alt+End` for Ctrl+Alt+Del).
 - S3: folders cannot be renamed; deleting a whole bucket is intentionally unsupported.
-- **Linux differences:** RDP opens in its own FreeRDP window instead of inside the tab (Microsoft's RDP control only exists on Windows). *Monitoring an RDP host* needs the Windows version (it uses PowerShell); SSH hosts, including Windows servers over SSH, are monitored on both. *WSL sessions* are Windows-only. Without a keyring, saved passwords are stored unprotected and the session dialog says so.
+- **Linux differences:** RDP runs in FreeRDP (Microsoft's RDP control only exists on Windows) and its window is embedded in the tab on X11 (MaroShell runs through XWayland on Wayland desktops). If embedding is not possible it opens in its own window instead. *Monitoring an RDP host* needs the Windows version (it uses PowerShell); SSH hosts, including Windows servers over SSH, are monitored on both. *WSL sessions* are Windows-only. Without a keyring, saved passwords are stored unprotected and the session dialog says so.
 - Not yet tested: serial devices, key/agent login against real servers, a full RDP/VNC desktop session on a real remote host.
 
 ## License

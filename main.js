@@ -12,6 +12,8 @@ const { IS_WIN, IS_LINUX } = P;
 
 // AppImage: the chrome-sandbox helper cannot be setuid inside the image, so Chromium's sandbox is unavailable there (same as every Electron AppImage).
 if (IS_LINUX && process.env.APPIMAGE) app.commandLine.appendSwitch('no-sandbox');
+// Linux: run on X11 (through XWayland on Wayland desktops) so the FreeRDP window can be embedded inside ours
+if (IS_LINUX && process.env.DISPLAY && !process.env.MARO_NATIVE_OZONE) app.commandLine.appendSwitch('ozone-platform', 'x11');
 
 let win;
 const conns = new Map(); // tabId -> { kind, write(buf), resize(c,r), close(), sftp?, client? }
@@ -588,7 +590,7 @@ function rdpApply(id) {
   const r = screen.dipToScreenRect(win, { x: Math.round(cb.x + st.rect.x), y: Math.round(cb.y + st.rect.y), width: Math.max(50, Math.round(st.rect.w)), height: Math.max(50, Math.round(st.rect.h)) });
   rdpSend(id, { cmd: 'bounds', x: r.x, y: r.y, w: r.width, h: r.height, visible: st.visible && win.isVisible() && !win.isMinimized() });
 }
-const rdpApplyAll = () => { for (const id of rdpState.keys()) rdpApply(id); };
+const rdpApplyAll = () => { if (!IS_WIN) { for (const id of frWin.keys()) frApply(id); return; } for (const id of rdpState.keys()) rdpApply(id); };
 const rdpSend = (id, obj) => { const r = rdps.get(id); if (r && r.stdin.writable) try { r.stdin.write(JSON.stringify(obj) + '\n'); } catch {} };
 // Linux: Microsoft's RDP control does not exist, so hand the session to FreeRDP, which opens its own window.
 const frdp = new Map(); // leaf id -> FreeRDP child process
@@ -609,26 +611,79 @@ ipcMain.handle('rdp:install-freerdp', () => new Promise(resolve => {
   c.on('exit', code => resolve(code === 0 && freerdpBin(env) ? { ok: true } : { ok: false, error: code === 126 || code === 127 ? 'Permission was not granted.' : 'Install did not finish (code ' + code + '). ' + out.trim().split('\n').slice(-2).join(' ') }));
 }));
 // The AppImage and .deb carry their own FreeRDP (resources/freerdp: the client plus its libraries); a system FreeRDP is the fallback.
+const freerdpDir = () => app.isPackaged ? path.join(process.resourcesPath, 'freerdp') : path.join(__dirname, 'build', 'freerdp');
 function freerdpBin(base) {
   if (!process.env.MARO_NO_BUNDLED_FREERDP) {
-    const dir = app.isPackaged ? path.join(process.resourcesPath, 'freerdp') : path.join(__dirname, 'build', 'freerdp'), b = path.join(dir, 'bin', 'xfreerdp3');
+    const dir = freerdpDir(), b = path.join(dir, 'bin', 'xfreerdp3');
     if (fs.existsSync(b)) return { bin: b, bundled: true, env: { ...base, LD_LIBRARY_PATH: path.join(dir, 'lib') + (base.LD_LIBRARY_PATH ? ':' + base.LD_LIBRARY_PATH : '') } };
   }
   const bin = P.findExe(P.FREERDP_BINS, base.PATH); return bin ? { bin, bundled: false, env: base } : null;
 }
+// ---- Embedded FreeRDP (X11): FreeRDP is parented into our window with /parent-window, and xdotool moves, sizes and hides its window
+function xdotoolBin(base) {
+  if (!process.env.MARO_NO_BUNDLED_FREERDP) {
+    const dir = freerdpDir(), b = path.join(dir, 'bin', 'xdotool');
+    if (fs.existsSync(b)) return { bin: b, env: { ...base, LD_LIBRARY_PATH: path.join(dir, 'lib') + (base.LD_LIBRARY_PATH ? ':' + base.LD_LIBRARY_PATH : '') } };
+  }
+  const bin = P.findExe(['xdotool'], base.PATH); return bin ? { bin, env: base } : null;
+}
+const xdo = args => new Promise(res => {
+  const x = xdotoolBin(P.cleanEnv()); if (!x) return res('');
+  require('child_process').execFile(x.bin, args.map(String), { env: x.env, timeout: 4000 }, (err, out) => res(err ? '' : String(out).trim()));
+});
+const frWin = new Map(); // leaf id -> { xid, sig, q, focused }
+const topXid = () => { try { const b = win.getNativeWindowHandle(); return String(b.length >= 8 ? b.readBigUInt64LE(0) : b.readUInt32LE(0)); } catch { return ''; } };
+const canEmbed = () => IS_LINUX && !!process.env.DISPLAY && !process.env.MARO_NATIVE_OZONE && process.env.MARO_RDP_WINDOW !== 'separate' && !!xdotoolBin(P.cleanEnv()) && !!win && !win.isDestroyed() && !!topXid();
+// page (CSS) pixels -> X pixels inside our window
+function frPhys(r) {
+  const k = ((win && screen.getDisplayMatching(win.getBounds()).scaleFactor) || 1) * (win ? win.webContents.getZoomFactor() : 1);
+  return { x: Math.max(0, Math.round(r.x * k)), y: Math.max(0, Math.round(r.y * k)), w: Math.max(200, Math.round(r.w * k)), h: Math.max(150, Math.round(r.h * k)) };
+}
+function frApply(id) {
+  const fw = frWin.get(id), st = rdpState.get(id); if (!fw || !fw.xid || !st || !win || win.isDestroyed()) return;
+  const vis = st.visible && st.rect.w >= 20 && st.rect.h >= 20 && win.isVisible() && !win.isMinimized(), p = frPhys(st.rect), sig = vis ? `${p.x},${p.y},${p.w},${p.h}` : 'hidden';
+  if (sig === fw.sig) return; fw.sig = sig;
+  const a = vis ? ['windowmove', fw.xid, p.x, p.y, 'windowsize', fw.xid, p.w, p.h, 'windowmap', fw.xid] : ['windowunmap', fw.xid];
+  fw.q = fw.q.then(() => xdo(a));
+}
+// X11 sends keystrokes to the child window under the pointer, so the RDP window has the keyboard exactly while the pointer is over it.
+// Tell the page when the pointer enters an RDP pane so that pane becomes the active one (clicks inside it never reach the page).
+setInterval(() => {
+  if (!frWin.size || !win || win.isDestroyed()) return;
+  const c = screen.getCursorScreenPoint(), cb = win.getContentBounds(), z = win.webContents.getZoomFactor() || 1, px = (c.x - cb.x) / z, py = (c.y - cb.y) / z;
+  for (const [id, f] of frWin) {
+    const st = rdpState.get(id), has = !!(f.xid && f.sig && f.sig !== 'hidden' && st && px >= st.rect.x && px < st.rect.x + st.rect.w && py >= st.rect.y && py < st.rect.y + st.rect.h);
+    if (has && !f.focused) send('rdp:event', id, { ev: 'focus' }); f.focused = has;
+  }
+}, 300);
 function startFreerdp(id, cfg, rect) {
   const fr = freerdpBin(P.cleanEnv()), env = fr && fr.env, bin = fr && fr.bin;
   if (!bin) { const plan = freerdpPlan(); return { ok: false, missing: true, canInstall: !!plan && !!P.findExe(['pkexec'], P.cleanEnv().PATH), hint: plan ? plan.shown : 'install the FreeRDP package for your distribution', error: 'RDP on Linux needs FreeRDP, which is not installed on this computer.' }; }
   const user = String(cfg.username || ''), pw = String(cfg.password || '');
   if (/[\r\n\0]/.test(user + pw)) return { ok: false, error: 'The user name or password contains a character RDP cannot use' };
   const sf = (win && screen.getDisplayMatching(win.getBounds()).scaleFactor) || 1;
+  const embed = canEmbed(), ph = embed && rect ? frPhys(rect) : null;
   const args = P.freerdpArgs({ host: String(cfg.host), port: Number(cfg.port) || 3389, user, password: pw, title: 'MaroShell - ' + String(cfg.name || cfg.host).replace(/[\r\n]/g, ' '),
-    w: Math.max(800, Math.round((rect && rect.w || 1280) * sf)), h: Math.max(600, Math.round((rect && rect.h || 720) * sf)), major: P.freerdpMajor(bin, require('child_process').execFileSync, env) });
+    w: ph ? ph.w : Math.max(800, Math.round((rect && rect.w || 1280) * sf)), h: ph ? ph.h : Math.max(600, Math.round((rect && rect.h || 720) * sf)), major: P.freerdpMajor(bin, require('child_process').execFileSync, env),
+    parent: embed ? topXid() : '', pos: ph ? { x: ph.x, y: ph.y } : null });
   const child = spawn(bin, ['/args-from:stdin'], { stdio: ['pipe', 'ignore', 'pipe'], env });
   child.stdin.on('error', () => {}); child.stdin.end(args.join('\n') + '\n');
   frdp.set(id, child); send('rdp:event', id, { ev: 'state', state: 'connecting' });
+  if (embed) { // find FreeRDP's window once it exists, then keep it on the tab's pane
+    const fw = { xid: null, sig: '', q: Promise.resolve(), focused: false }; frWin.set(id, fw);
+    // FreeRDP can recreate its window (reconnects, resolution changes), so keep checking that we still hold the right one
+    let stop = false, timer = null;
+    const look = async () => {
+      if (stop || frdp.get(id) !== child) return;
+      const x = (await xdo(['search', '--pid', child.pid])).split('\n').filter(Boolean)[0];
+      if (x && x !== fw.xid) { fw.xid = x; fw.sig = ''; frApply(id); }
+      timer = setTimeout(look, fw.xid ? 1500 : 250);
+    };
+    look();
+    child.on('exit', () => { stop = true; clearTimeout(timer); if (frWin.get(id) === fw) frWin.delete(id); });
+  }
   let err = ''; child.stderr.on('data', d => { err = (err + d.toString('utf8')).slice(-2000); });
-  const alive = setTimeout(() => { if (frdp.get(id) === child) send('rdp:event', id, { ev: 'state', state: 'connected', text: 'The remote desktop is open in its own window (FreeRDP). Close that window to disconnect.' }); }, 3000);
+  const alive = setTimeout(() => { if (frdp.get(id) === child) send('rdp:event', id, { ev: 'state', state: 'connected', text: embed ? '' : 'The remote desktop is open in its own window (FreeRDP). Close that window to disconnect.' }); }, 3000);
   child.on('error', e => { clearTimeout(alive); if (frdp.get(id) === child) { frdp.delete(id); send('rdp:event', id, { ev: 'state', state: 'failed', text: 'Could not start FreeRDP: ' + e.message }); } });
   child.on('exit', code => {
     clearTimeout(alive); if (frdp.get(id) !== child) return; frdp.delete(id);
@@ -661,11 +716,15 @@ ipcMain.handle('rdp:start', (_e, id, cfg, rect) => {
   return { ok: true };
 });
 ipcMain.on('rdp:cmd', (_e, id, obj) => {
-  if (!IS_WIN) return; // FreeRDP owns its window
+  if (!IS_WIN) { // Linux: FreeRDP's window is embedded in ours; xdotool places it
+    if (!obj) return;
+    if (obj.cmd === 'bounds') { rdpState.set(id, { rect: { x: obj.x, y: obj.y, w: obj.w, h: obj.h }, visible: !!obj.visible }); frApply(id); }
+    return;
+  }
   if (obj && obj.cmd === 'bounds') { rdpState.set(id, { rect: { x: obj.x, y: obj.y, w: obj.w, h: obj.h }, visible: !!obj.visible }); rdpApply(id); }
   else rdpSend(id, obj);
 });
-ipcMain.on('rdp:close', (_e, id) => { const f = frdp.get(id); if (f) { frdp.delete(id); try { f.kill(); } catch {} } rdpState.delete(id); const r = rdps.get(id); if (r) { rdpSend(id, { cmd: 'close' }); rdps.delete(id); setTimeout(() => { try { r.kill(); } catch {} }, 1500); } });
+ipcMain.on('rdp:close', (_e, id) => { frWin.delete(id); const f = frdp.get(id); if (f) { frdp.delete(id); try { f.kill(); } catch {} } rdpState.delete(id); const r = rdps.get(id); if (r) { rdpSend(id, { cmd: 'close' }); rdps.delete(id); setTimeout(() => { try { r.kill(); } catch {} }, 1500); } });
 app.on('before-quit', () => { for (const r of rdps.values()) try { r.kill(); } catch {} for (const f of frdp.values()) try { f.kill(); } catch {} });
 
 ipcMain.handle('ssh:connect', (_e, tabId, cfg) => new Promise(resolve => {

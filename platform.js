@@ -36,11 +36,13 @@ function freerdpMajor(bin, execFileSync, env) {
   catch (e) { return grab(e && e.stdout) || (/3/.test(path.basename(bin)) ? 3 : 2); }
 }
 // One argument per line, read from stdin (/args-from:stdin) so the password never shows up in `ps`.
-function freerdpArgs({ host, port, user, password, title, w, h, major }) {
+function freerdpArgs({ host, port, user, password, title, w, h, major, parent, pos }) {
   const a = ['/v:' + host + ':' + (port || 3389)];
   if (user) a.push('/u:' + user);
   if (password) a.push('/p:' + password);
   a.push(major >= 3 ? '/cert:tofu' : '/cert-tofu', '+clipboard', '/dynamic-resolution', `/size:${w}x${h}`, '/t:' + title);
+  if (parent) a.push('/parent-window:' + parent);
+  if (parent && pos) a.push(`/window-position:${pos.x}x${pos.y}`);
   return a;
 }
 

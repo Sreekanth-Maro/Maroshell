@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.3
+**Linux: RDP now opens inside the tab, like on Windows.** The remote desktop is embedded in the session pane instead of a separate window.
+- It follows the pane when you resize the window, drag the side pane, or switch tabs, and it hides behind menus and dialogs.
+- Keystrokes go to the remote desktop while the pointer is over it; the pane also becomes the active one.
+- If the window cannot be embedded (no X11 display), it opens in its own window as before.
+- On Wayland desktops MaroShell now runs through XWayland so the embedding works. Set `MARO_NATIVE_OZONE=1` to opt out (RDP then opens in its own window).
+- Linux downloads now also carry `xdotool` (BSD-3-Clause), which places the RDP window. Tested against a real RDP server at normal and 2x display scaling.
+
 ## 2.4.2
 **Linux RDP: clear error messages.** When the Windows PC drops the connection, the error screen now shows the real FreeRDP error lines (not just the last one) and a plain hint for the usual causes: wrong user name or password, an account not allowed to use Remote Desktop, an unreachable port, or a certificate problem.
 
