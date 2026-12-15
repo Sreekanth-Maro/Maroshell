@@ -17,12 +17,13 @@ const fromBin = s => { const u = new Uint8Array(s.length); for (let i = 0; i < s
 const fmtSize = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' K' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' M' : (n / 1073741824).toFixed(1) + ' G';
 const join = (a, b) => (a.endsWith('/') ? a : a + '/') + b;
 
-function ask(label, def) {
+function ask(label, def, raw) { // raw: do not trim (passwords)
   return new Promise(res => {
     const m = $('askm'), i = $('aski'); $('askl').textContent = label; i.value = def || ''; m.classList.remove('hidden'); i.focus(); i.select();
     const done = v => { m.classList.add('hidden'); $('askok').onclick = $('askno').onclick = i.onkeydown = null; res(v); };
-    $('askok').onclick = () => done(i.value.trim() || null); $('askno').onclick = () => done(null);
-    i.onkeydown = e => { if (e.key === 'Enter') done(i.value.trim() || null); if (e.key === 'Escape') done(null); };
+    const val = () => (raw ? i.value : i.value.trim()) || null;
+    $('askok').onclick = () => done(val()); $('askno').onclick = () => done(null);
+    i.onkeydown = e => { if (e.key === 'Enter') done(val()); if (e.key === 'Escape') done(null); };
   });
 }
 function menu(e, items) {
@@ -62,7 +63,7 @@ function renderTree() {
     h.innerHTML = `<span>${closed ? '▸' : '▾'}</span><span>📂</span><span class="gn"></span><span class="cnt">${items.length}</span>`;
     h.querySelector('.gn').textContent = g;
     h.onclick = () => { closed ? collapsed.delete(g) : collapsed.add(g); localStorage.setItem('collapsed', JSON.stringify([...collapsed])); renderTree(); };
-    h.oncontextmenu = e => { e.preventDefault(); menu(e, [['Connect all in folder', () => items.forEach(connect)], ['Delete folder & sessions', async () => { const all = sessions.filter(s => (s.folder || 'User sessions') === g); if (confirm(`Delete "${g}" and its ${all.length} session(s)?`)) { await api.sessions.del(all.map(i => i.id)); loadSessions(); } }]]); };
+    h.oncontextmenu = e => { e.preventDefault(); menu(e, [['Connect all in folder', () => items.forEach(s => connect(s))], ['Delete folder & sessions', async () => { const all = sessions.filter(s => (s.folder || 'User sessions') === g); if (confirm(`Delete "${g}" and its ${all.length} session(s)?`)) { await api.sessions.del(all.map(i => i.id)); loadSessions(); } }]]); };
     root.appendChild(h);
     if (closed) continue;
     for (const s of items) {
@@ -84,7 +85,9 @@ function renderTree() {
   if (!list.length) root.innerHTML = `<div style="padding:16px;color:var(--dim)">${sessions.length ? 'No match. Press Enter to connect to "' + q.replace(/</g, '') + '".' : 'No saved sessions yet.<br>Click <b>Session</b> to add one.'}</div>`;
   $('folders').innerHTML = [...new Set(sessions.map(s => s.folder).filter(Boolean))].map(f => `<option value="${f.replace(/"/g, '&quot;')}">`).join('');
 }
-async function checkAll() {
+let checkP = null; // a slow pass (many unreachable hosts) is never started a second time while it is still running
+const checkAll = () => checkP || (checkP = checkAllNow().finally(() => { checkP = null; }));
+async function checkAllNow() {
   const targets = sessions.filter(s => CHECKABLE.includes(s.type || 'ssh') && s.host && !s.jump).map(s => ({ id: s.id, host: s.host, port: s.port || DEFPORT[s.type || 'ssh'] }));
   if (!targets.length) return;
   status = { ...status, ...(await api.check(targets)) };
@@ -99,10 +102,17 @@ $('quick').onkeydown = e => {
   if (e.key !== 'Enter') return;
   const q = $('quick').value.trim(); if (!q) return;
   const ql = q.toLowerCase();
-  const hits = sessions.filter(s => `${s.name} ${s.host}`.toLowerCase().includes(ql));
-  if (hits.length === 1) { connect(hits[0]); $('quick').value = ''; renderTree(); return; }
-  const m = q.match(/^(?:([^@\s]+)@)?([^:\s@]+)(?::(\d+))?$/);
-  if (m) { openDlg({ username: m[1] || '', host: m[2], name: m[2], port: Number(m[3]) || 22, type: 'ssh', authType: 'password', _new: true }); $('quick').value = ''; renderTree(); }
+  const exact = sessions.filter(s => (s.name || '').toLowerCase() === ql || (s.host || '').toLowerCase() === ql); // a full match wins over a partial one
+  const m = q.match(/^(?:([^@\s]+)@)?(\[[0-9a-fA-F:.]+\]|[^:\s@]+)(?::(\d+))?$/); // user@host:port, host may be [IPv6]
+  const part = sessions.filter(s => `${s.name} ${s.host}`.toLowerCase().includes(ql));
+  const isIp = /^(\d{1,3}\.){3}\d{1,3}$/.test(q) || (q.includes(':') && /^\[?[0-9a-f:.]+\]?$/i.test(q)); // 10.0.0.5 must not open 10.0.0.50
+  const pick = exact.length === 1 ? exact[0] : (!exact.length && part.length === 1 && !isIp && !(m && (m[1] || m[3]))) ? part[0] : null; // user@host or host:port always means a new connection
+  if (pick) { connect(pick); $('quick').value = ''; renderTree(); return; }
+  if (m) {
+    const port = m[3] === undefined ? 22 : Number(m[3]);
+    if (!(port >= 1 && port <= 65535)) return setStatus('Port must be between 1 and 65535');
+    openDlg({ username: m[1] || '', host: m[2].replace(/^\[|\]$/g, ''), name: m[2], port, type: 'ssh', authType: 'password', _new: true }); $('quick').value = ''; renderTree();
+  } else if (!part.length) setStatus('Not a host: use host, user@host or host:port');
 };
 
 // ---------- session dialog ----------
@@ -141,18 +151,25 @@ function openDlg(s) {
   $('f_tun').value = (s?.tunnels || []).map(t => `${t.lport}:${t.rhost}:${t.rport}`).join('\n');
   $('f_log').checked = !!s?.log; fillJump(); $('f_jump').value = s?.jump || ''; $('f_autorc').checked = s?.autoReconnect !== false; $('f_distro').value = s?.distro || ''; $('f_bucket').value = s?.bucket || ''; $('f_region').value = s?.region || ''; $('f_endpoint').value = s?.endpoint || ''; $('f_ftps').value = s?.ftps ? '1' : '';
   dlgType = s?.type || 'ssh'; $('f_port').value = s?.port || DEFPORT[dlgType] || 22; refreshDlg(); if (dlgType === 'serial') setType('serial');
-  $('modal').classList.remove('hidden'); $('f_host').focus();
+  $('dlgErr').classList.add('hidden'); $('modal').classList.remove('hidden'); $('f_host').focus();
 }
 function readDlg() {
-  const tunnels = $('f_tun').value.split('\n').map(l => l.trim().split(':')).filter(a => a.length === 3 && a[0] && a[1] && a[2]).map(([lport, rhost, rport]) => ({ lport, rhost, rport }));
+  const tunnels = [], tunnelErr = ((lines) => { for (const [n, l] of lines.entries()) { const m = /^(\d+):(.+):(\d+)$/.exec(l); if (!m) return `Port forward line ${n + 1} ("${l.slice(0, 30)}") must look like localPort:host:remotePort.`; const a = Number(m[1]), b = Number(m[3]); if (!(a >= 1 && a <= 65535 && b >= 1 && b <= 65535)) return `Port forward line ${n + 1}: ports must be between 1 and 65535.`; tunnels.push({ lport: a, rhost: m[2].trim(), rport: b }); } return ''; })($('f_tun').value.split('\n').map(l => l.trim()).filter(Boolean));
   const host = $('f_host').value.trim();
   return { id: editing?.id, type: dlgType, folder: $('f_folder').value.trim(), name: $('f_name').value.trim() || (dlgType === 'local' ? 'Local shell' : dlgType === 's3' ? 'S3 ' + ($('f_bucket').value.trim() || 'buckets') : dlgType === 'wsl' ? 'WSL ' + ($('f_distro').value.trim() || 'default') : host), distro: $('f_distro').value.trim(), bucket: $('f_bucket').value.trim(), region: $('f_region').value.trim(), endpoint: $('f_endpoint').value.trim(), ftps: !!$('f_ftps').value,
-    host, port: Number($('f_port').value) || DEFPORT[dlgType] || 22, username: $('f_user').value.trim(), authType: $('f_auth').value,
+    host, port: $('f_port').value.trim() === '' ? (DEFPORT[dlgType] || 22) : Number($('f_port').value), username: $('f_user').value.trim(), authType: $('f_auth').value,
     log: dlgType === 'ssh' && $('f_log').checked ? true : undefined,
     jump: dlgType === 'ssh' ? ($('f_jump').value || undefined) : undefined, autoReconnect: dlgType === 'ssh' ? $('f_autorc').checked : undefined,
-    password: $('f_pass').value, keyPath: $('f_key').value, passphrase: $('f_phrase').value, startup: $('f_cmd').value, tunnels };
+    password: $('f_pass').value, keyPath: $('f_key').value, passphrase: $('f_phrase').value, startup: $('f_cmd').value, tunnels, tunnelErr };
 }
-const valid = s => NOHOST.includes(s.type) || s.host;
+const dlgProblem = s => {
+  if (!NOHOST.includes(s.type) && !s.host) return 'Enter a host.';
+  if (!NOHOST.includes(s.type) && s.type !== 'serial' && s.type !== 's3' && !(Number.isInteger(s.port) && s.port >= 1 && s.port <= 65535)) return 'The port must be a whole number from 1 to 65535.';
+  if (s.type === 'serial' && !(Number.isInteger(s.port) && s.port >= 50)) return 'The baud rate must be a whole number (for example 115200).';
+  if (s.type === 'ssh' && s.tunnelErr) return s.tunnelErr;
+  return '';
+};
+const valid = s => { const p = dlgProblem(s); delete s.tunnelErr; const e = $('dlgErr'); e.textContent = p; e.classList.toggle('hidden', !p); if (p) setStatus(p); return !p; };
 $('typeBar').onclick = e => { if (e.target.dataset.t) setType(e.target.dataset.t); };
 $('f_auth').onchange = refreshDlg;
 $('f_browse').onclick = async () => { const p = await api.pickKey(); if (p) $('f_key').value = p; };
@@ -243,25 +260,28 @@ function detachLeafEl(el) {
   }
 }
 
-async function connect(cfg, splitDir) {
+// splitDir: put the new pane next to the active one. replaceLeaf: reconnect, the new pane takes the old pane's exact place.
+async function connect(cfg, splitDir, replaceLeaf) {
   const type = cfg.type || 'ssh';
   const id = 't' + Date.now() + Math.random().toString(36).slice(2, 5);
-  const parent = splitDir && activeId && tabs.get(activeId);
-  const ws = parent ? parent.ws : newWorkspace(cfg);
+  const rep = replaceLeaf && tabs.has(replaceLeaf.id) ? replaceLeaf : null;
+  const parent = !rep && splitDir && activeId && tabs.get(activeId);
+  const ws = rep ? rep.ws : parent ? parent.ws : newWorkspace(cfg);
 
   const el = document.createElement('div'); el.className = 'leaf';
   const panel = cls => `<div class="sftp ${cls}"><div class="bar"><button data-a="up" title="Parent">⬆</button><button data-a="ref" title="Refresh">⟳</button><button data-a="up2" title="Upload">⇧ Up</button><button data-a="down" title="Download selected">⇩ Down</button><button data-a="mk" title="New folder">＋📁</button><button data-a="del" title="Delete">🗑</button></div><input class="path">${type === 'ssh' ? '<label class="follow" title="When on, this panel jumps to the folder you cd into in the terminal (Linux servers)"><input type="checkbox" class="fol"> Follow terminal folder</label>' : ''}<div class="files"></div></div>`;
   const body = type === 'vnc' ? '<div class="vnc"></div>'
     : type === 'rdp' ? '<div class="rdp"><div class="rdpmsg"></div></div>'
     : FILEONLY.includes(type) ? panel('full')
-    : panel(type === 'ssh' && !parent ? '' : 'collapsed') + '<div class="term"></div>';
+    : panel(type === 'ssh' && !parent && !(rep && rep.ws.leaves.size > 1) ? '' : 'collapsed') + '<div class="term"></div>';
   const monHtml = ['ssh', 'rdp'].includes(type) ? '<div class="mon hidden"></div>' : '';
   el.innerHTML = `<div class="lhead"><span class="dot"></span><span class="lt"></span><span class="lx" title="Close pane">✕</span></div><div class="lbody">${body}</div>${monHtml}`;
   el.querySelector('.lt').textContent = `${(type).toUpperCase()} · ${cfg.name || cfg.host}`;
-  if (parent) placeSplit(parent.el, el, splitDir); else ws.pane.appendChild(el);
+  if (rep) rep.el.replaceWith(el); else if (parent) placeSplit(parent.el, el, splitDir); else ws.pane.appendChild(el);
 
   const t = { id, cfg, ws, el, live: false, cwd: '.', sel: [], sftpEl: el.querySelector('.sftp'), monEl: el.querySelector('.mon'), monHist: [] };
   tabs.set(id, t); ws.leaves.add(t);
+  if (rep) closeLeaf(rep, true); // the old pane's connections end; its place in the layout is already taken by the new one
   el.addEventListener('mousedown', () => { if (activeId !== id) setFocus(t); }, true);
   el.querySelector('.lx').onclick = () => closeLeaf(t);
   el.querySelector('.lhead').oncontextmenu = e => { e.preventDefault(); menu(e, [['Reconnect', () => reconnect(t)], ...logMenuItems(t), ['Close pane', () => closeLeaf(t)]]); };
@@ -284,7 +304,7 @@ async function connect(cfg, splitDir) {
   term.onData(d => {
     if (t.arBusy && !t.live) { t.arCancel = true; return; } // any key cancels a pending auto-reconnect
     if (rec && d !== '\x1b[I' && d !== '\x1b[O') rec.text += recEscape(d);
-    if (multiExec) { for (const o of tabs.values()) if (o.live && o.term) api.ssh.write(o.id, toBin(d)); } else if (t.live) api.ssh.write(id, toBin(d));
+    if (multiExec && !isTermReply(d)) { for (const o of tabs.values()) if (o.live && o.term) api.ssh.write(o.id, toBin(d)); } else if (t.live) api.ssh.write(id, toBin(d)); // xterm's own answers to a program's queries (cursor position, device attributes, colours) belong to this terminal only
   });
   term.onBinary(d => t.live && api.ssh.write(id, d));
   term.onResize(({ cols, rows }) => t.live && api.ssh.resize(id, cols, rows));
@@ -330,6 +350,7 @@ async function startSession(t) {
   if (!tabs.has(id)) { if (r.ok) api.ssh.close(id); return false; }
   if (!r.ok) { term.writeln(`\x1b[31mConnection failed: ${r.error}\x1b[0m`); leafState(t, 'dead'); setStatus('Failed: ' + r.error); return false; }
   leafState(t, 'live'); setStatus(`Connected: ${cfg.name || cfg.host || type}`);
+  t.hlAlt = false; t.hlColored = false; // a drop inside vim or coloured output must not leave highlighting switched off
   if (cfg.log && !t.logOn) await startLog(t);
   if (cfg.startup && type === 'ssh') api.ssh.write(id, toBin(cfg.startup + '\n'));
   term.focus(); return true;
@@ -440,22 +461,20 @@ async function connectVnc(t) {
     rfb.scaleViewport = true; rfb.resizeSession = false; rfb.background = '#000';
     t.rfb = rfb;
     rfb.addEventListener('connect', () => { leafState(t, 'live'); setStatus(`VNC connected: ${cfg.name || cfg.host}`); rfb.focus(); });
-    rfb.addEventListener('disconnect', e => { if (!tabs.has(t.id)) return; leafState(t, 'dead'); if (!t.rfb) return; msg(e.detail.clean ? 'VNC session closed. Right-click the pane header to reconnect.' : 'VNC connection lost / refused (wrong password or server unreachable).', e.detail.clean ? '#ffd166' : '#ff4d6d'); });
-    rfb.addEventListener('credentialsrequired', async () => { const p = await ask('VNC password:'); p ? rfb.sendCredentials({ password: p }) : rfb.disconnect(); });
+    rfb.addEventListener('disconnect', e => { t.rfbDown = true; if (!tabs.has(t.id)) return; leafState(t, 'dead'); if (!t.rfb) return; msg(e.detail.clean ? 'VNC session closed. Right-click the pane header to reconnect.' : 'VNC connection lost / refused (wrong password or server unreachable).', e.detail.clean ? '#ffd166' : '#ff4d6d'); });
+    rfb.addEventListener('credentialsrequired', async () => { const p = await ask('VNC password:', '', true); p ? rfb.sendCredentials({ password: p }) : rfb.disconnect(); });
     rfb.addEventListener('clipboard', e => { api.clip.write(e.detail.text); setStatus('Remote clipboard copied'); });
     t.el.querySelector('.lhead').addEventListener('contextmenu', e => { e.preventDefault(); menu(e, [['Send Ctrl+Alt+Del', () => rfb.sendCtrlAltDel()], ['Reconnect', () => reconnect(t)], ['Close pane', () => closeLeaf(t)]]); }, true);
   } catch (e) { msg('VNC client error: ' + e.message); leafState(t, 'dead'); }
 }
 
-function reconnect(t) {
-  const cfg = t.cfg, multi = t.ws.leaves.size > 1;
-  if (multi) { setFocus(t); closeLeaf(t, true); connect(cfg, 'h'); } else { closeLeaf(t); connect(cfg); }
-}
+function reconnect(t) { connect(t.cfg, null, t); } // same place in the layout, same tab
 function closeLeaf(t, keepWs) {
   if (!tabs.has(t.id)) return;
   if (t.logOn) stopLog(t);
   if (t.cfg.type === 'rdp') api.mon.stop(t.id);
-  api.ssh.close(t.id); if (t.cfg.type === 'rdp') { api.rdp.close(t.id); delete lastRdpSig[t.id]; } try { t.term?.dispose(); } catch {} const r = t.rfb; t.rfb = null; try { r?.disconnect(); } catch {}
+  api.ssh.close(t.id); if (t.cfg.type === 'rdp') { api.rdp.close(t.id); delete lastRdpSig[t.id]; } try { t.term?.dispose(); } catch {} const r = t.rfb; t.rfb = null; try { if (r && !t.rfbDown) r.disconnect(); } // a session that already dropped must not be disconnected a second time (noVNC logs an error)
+   catch {}
   tabs.delete(t.id); t.ws.leaves.delete(t); detachLeafEl(t.el);
   const ws = t.ws;
   if (ws.leaves.size === 0) { if (!keepWs) removeWs(ws); return; }
@@ -510,7 +529,8 @@ function setFollow(on) {
   for (const t of tabs.values()) { const f = t.sftpEl && t.sftpEl.querySelector('.fol'); if (f) f.checked = on; if (t.cfg.type === 'ssh' && t.live) api.cwd.set(t.id, on); }
   setStatus(on ? 'SFTP panel follows the terminal folder' : 'Follow terminal folder off');
 }
-function followTo(t, p) { if (!followOn || !t || !t.sftpEl || p === t.cwd) return; sftpGo(t, p); }
+const isTermReply = d => /^\x1b\[[?>]?[\d;]*c$|^\x1b\[\d+;\d+R$|^\x1b\](?:4|10|11|12|104);[^\x07\x1b]*(?:\x07|\x1b\\)$|^\x1b\[\??[\d;]+\$y$|^\x1b\[[IO]$|^\x1bP[^]*\x1b\\$/.test(d);
+function followTo(t, p) { if (!followOn || !t || !t.sftpEl || !t.live || (t.cfg.type || 'ssh') !== 'ssh' || p === t.cwd) return; sftpGo(t, p); } // only SSH sessions have a file browser to follow
 api.cwd.onData((id, p) => followTo(tabs.get(id), p));
 // ---------- terminal colour palettes + syntax highlighting ----------
 // ---------- built-in terminal palette + always-on syntax highlighting ----------
@@ -671,16 +691,15 @@ function setupSftp(t) {
     if (a === 'mk') { const n = await ask('New folder name:'); if (n) report(await api.sftp.mkdir(t.id, join(t.cwd, n)), 'Created', t); }
     if (a === 'del') {
       if (!t.sel.length || !confirm(`Delete ${t.sel.length} item(s)?`)) return;
-      for (const s of t.sel) { const r = await api.sftp.del(t.id, s.path, s.dir); if (!r.ok) return setStatus(r.error); }
-      sftpGo(t, t.cwd);
+      let bad = null; for (const s of t.sel) { const r = await api.sftp.del(t.id, s.path, s.dir); if (!r.ok) { bad = r.error; break; } }
+      if (bad) setStatus('Delete failed: ' + bad); sftpGo(t, t.cwd); // refresh either way: some items may already be gone
     }
   };
   files.addEventListener('dragover', e => { e.preventDefault(); files.classList.add('drop'); });
   files.addEventListener('dragleave', () => files.classList.remove('drop'));
   files.addEventListener('drop', async e => {
     e.preventDefault(); files.classList.remove('drop');
-    const paths = [...e.dataTransfer.files].map(f => api.filePath(f)).filter(Boolean);
-    if (paths.length) report(await api.sftp.upload(t.id, t.cwd, paths), 'Uploaded', t);
+    if (e.dataTransfer.files.length) report(await api.sftp.uploadFiles(t.id, t.cwd, [...e.dataTransfer.files]), 'Uploaded', t);
   });
 }
 function report(r, verb, t) {
@@ -689,7 +708,9 @@ function report(r, verb, t) {
   setStatus(`${verb} ${r.data?.count ?? ''} item(s)`.trim()); if (t) sftpGo(t, t.cwd);
 }
 async function sftpGo(t, dir) {
+  const seq = t.goSeq = (t.goSeq || 0) + 1;
   const r = await api.sftp.list(t.id, dir);
+  if (seq !== t.goSeq || !tabs.has(t.id)) return; // a newer listing was requested meanwhile
   if (!r.ok) return setStatus('SFTP: ' + r.error);
   t.cwd = r.data.path; t.sel = [];
   t.sftpEl.querySelector('.path').value = t.cwd;

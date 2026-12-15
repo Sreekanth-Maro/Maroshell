@@ -7,7 +7,7 @@
   const DEF = { wrap: false, ws: false, minimap: true, lineNumbers: true, theme: 'dark', font: 14, trim: false, finalNl: false };
   let opts = { ...DEF }; try { opts = { ...DEF, ...JSON.parse(localStorage.getItem('mtOpts') || '{}') }; } catch {}
   const persist = () => localStorage.setItem('mtOpts', JSON.stringify(opts));
-  const E = { ed: null, files: [], cur: null, seq: 0, untitled: 0, ui: {}, flashT: 0 };
+  const E = { ed: null, files: [], cur: null, seq: 0, untitled: 0, ui: {}, flashT: 0, opening: new Set(), dlgQ: Promise.resolve() };
   const FONT = 'Consolas, "Cascadia Mono", "DejaVu Sans Mono", "Liberation Mono", "Ubuntu Mono", monospace';
   const $ = id => document.getElementById(id);
   const el = (tag, cls, html) => { const d = document.createElement(tag); if (cls) d.className = cls; if (html != null) d.innerHTML = html; return d; };
@@ -66,7 +66,7 @@
     document.addEventListener('click', e => { if (e.timeStamp > menuStamp) $('mtctx').classList.add('hidden'); });
     root.addEventListener('dragover', e => { if ([...(e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); root.classList.add('drop'); } });
     root.addEventListener('dragleave', e => { if (e.target === root) root.classList.remove('drop'); });
-    root.addEventListener('drop', e => { e.preventDefault(); root.classList.remove('drop'); const paths = [...e.dataTransfer.files].map(f => window.api.filePath(f)).filter(Boolean); if (paths.length) openPaths(paths); });
+    root.addEventListener('drop', e => { e.preventDefault(); root.classList.remove('drop'); if (e.dataTransfer.files.length) openFiles([...e.dataTransfer.files]); });
     document.addEventListener('keydown', e => { // window-level keys that work even when the editor itself does not have focus
       if (e.ctrlKey && e.code === 'Tab') { e.preventDefault(); stepTab(e.shiftKey ? -1 : 1); }
       if (e.ctrlKey && e.code === 'KeyS' && !E.ed) e.preventDefault();
@@ -125,6 +125,10 @@
     const src = { kind: 'remote', sid: it.sid, path: it.path, label: it.label || 'server' };
     focusWin();
     const have = E.files.find(f => sameSrc(f.src, src)); if (have) return select(have);
+    const key = src.sid + '\u0000' + src.path; if (E.opening.has(key)) return; E.opening.add(key); // a second request while the first is still reading
+    try { await openRemote2(it, src); } finally { E.opening.delete(key); }
+  }
+  async function openRemote2(it, src) {
     if (it.size > WARN_BYTES && !confirm(`${it.name} is ${fmtSize(it.size)}. Large files can make the editor slow. Open it anyway?`)) return;
     setStatus(`Opening ${it.name} …`);
     const r = await api.edit.read(it.sid, it.path);
@@ -136,8 +140,8 @@
     if (!r.ok) return alertBox('Could not open the file', r.error);
     for (const f of r.data) openLocalFile(f);
   }
-  async function openPaths(paths) {
-    const r = await api.edit.localDrop(paths);
+  async function openFiles(files) {
+    const r = await api.edit.localDropFiles(files);
     if (!r.ok) return alertBox('Could not open the file', r.error);
     for (const f of r.data) openLocalFile(f);
   }
@@ -202,20 +206,20 @@
     if (f.src.kind === 'new') return saveAs(f);
     prepare(f);
     const bytes = encodeFor(f); if (!bytes) return false;
-    return write(f, bytes, f.mtime);
+    return write(f, bytes, f.mtime, f.model.getAlternativeVersionId());
   }
   function encodeFor(f) {
     const r = C.encode(f.model.getValue(), f.enc);
     if (r.lossy && !confirm(`Some characters in ${f.name} cannot be stored as ${C.label(f.enc)} and would become "?". Save anyway?\n\nCancel, then pick another encoding (UTF-8 keeps everything) by clicking the encoding in the status bar.`)) return null;
     return r.bytes;
   }
-  async function write(f, bytes, expect) {
+  async function write(f, bytes, expect, ver) { // ver: the edit version these bytes were made from; anything typed while saving stays "modified"
     let r;
     if (f.src.kind === 'remote') r = await api.edit.write(f.src.sid, f.src.path, bytes, expect);
     else r = await api.edit.localSave(f.src.path, bytes, expect);
     if (!r.ok && r.code === 'CHANGED') {
       const c = await dlg('File changed', `${f.name} was changed by someone or something else after you opened it. What do you want to do?`, ['Overwrite it', 'Reload it (lose my edits)', 'Save as…', 'Cancel']);
-      if (c === 0) return write(f, bytes, null);
+      if (c === 0) return write(f, bytes, null, ver);
       if (c === 1) { await reload(f, true); return false; }
       if (c === 2) return saveAs(f);
       return false;
@@ -226,7 +230,7 @@
       await alertBox('Could not save ' + f.name, r.error + (f.src.kind === 'remote' && noConn ? '\n\nThe connection may have dropped. Your edits are still here: reconnect the session in MaroShell and press Save, or use Save As to keep a copy on this computer.' : '\n\nYour edits are still here. Use Save As to keep a copy somewhere else.'));
       return false;
     }
-    f.mtime = r.data.mtime == null ? null : r.data.mtime; f.savedVer = f.model.getAlternativeVersionId(); f.forceDirty = false;
+    f.mtime = r.data.mtime == null ? null : r.data.mtime; f.savedVer = ver; f.forceDirty = false;
     f.raw = bytes.length < 20 * 1024 * 1024 ? bytes : null; renderTabs(); updateStatus(); setStatus(`Saved ${f.name}` + (f.src.kind === 'remote' ? ' on ' + f.src.label : ''));
     return true;
   }
@@ -238,19 +242,20 @@
     if (choices.length > 1) { const i = await pickList('Save to', choices.map(o => o[0])); if (i == null) return false; dest = choices[i][1]; }
     prepare(f);
     const bytes = encodeFor(f); if (!bytes) return false;
+    const ver = f.model.getAlternativeVersionId();
     if (dest === 'local') {
       const r = await api.edit.localSaveAs(f.name, bytes);
       if (!r.ok) { await alertBox('Could not save', r.error); return false; }
       if (r.data.canceled) return false;
-      return rebind(f, { kind: 'local', path: r.data.path }, r.data.name, r.data.mtime, bytes);
+      return rebind(f, { kind: 'local', path: r.data.path }, r.data.name, r.data.mtime, bytes, ver);
     }
     const path = await promptBox('Save on ' + dest.label, 'Full path on the server:', join(dest.dir || '/', f.name)); if (!path) return false;
     const w = await api.edit.write(dest.id, path, bytes, null);
     if (!w.ok) { await alertBox('Could not save', w.error); return false; }
-    return rebind(f, { kind: 'remote', sid: dest.id, path, label: dest.label }, path.split('/').pop() || f.name, w.data.mtime, bytes);
+    return rebind(f, { kind: 'remote', sid: dest.id, path, label: dest.label }, path.split('/').pop() || f.name, w.data.mtime, bytes, ver);
   }
-  function rebind(f, src, name, mtime, bytes) {
-    f.src = src; f.name = name; f.mtime = mtime == null ? null : mtime; f.savedVer = f.model.getAlternativeVersionId(); f.forceDirty = false; f.raw = bytes;
+  function rebind(f, src, name, mtime, bytes, ver) {
+    f.src = src; f.name = name; f.mtime = mtime == null ? null : mtime; f.savedVer = ver; f.forceDirty = false; f.raw = bytes;
     const lang = C.langByName(name); if (lang && f.model.getLanguageId() === 'plaintext') window.monaco.editor.setModelLanguage(f.model, lang);
     renderTabs(); updateStatus(); setStatus('Saved ' + name); return true;
   }
@@ -272,7 +277,8 @@
       const c = await dlg('Unsaved changes', `Save your changes to ${f.name} before closing?`, ['Save', "Don't save", 'Cancel']);
       if (c === 0) { if (!(await save(f))) return false; } else if (c !== 1) return false;
     }
-    const i = E.files.indexOf(f); E.files.splice(i, 1);
+    const i = E.files.indexOf(f); if (i < 0) return true; // already closed while a question was open
+    E.files.splice(i, 1);
     if (E.cur === f) { E.cur = E.files[Math.min(i, E.files.length - 1)] || null; if (E.ed) E.ed.setModel(E.cur ? E.cur.model : null); if (E.cur && E.cur.view && E.ed) E.ed.restoreViewState(E.cur.view); }
     if (f.model) f.model.dispose();
     renderTabs(); updateStatus(); syncEmpty(); return true;
@@ -281,8 +287,8 @@
   async function closeAll() { for (const f of [...E.files]) if (!(await closeFile(f))) return false; return true; }
 
   // ---------- dialogs, menus ----------
-  function dlg(title, message, buttons, input) {
-    return new Promise(res => {
+  function dlg(title, message, buttons, input) { // dialogs are shown one after another, so two questions never overwrite each other
+    const run = () => new Promise(res => {
       const d = E.ui.dlg; if (!d) return res(buttons.length - 1);
       d.querySelector('.mt-dlgt').textContent = title; d.querySelector('.mt-dlgm').textContent = message;
       const inp = d.querySelector('.mt-dlgin'); inp.classList.toggle('hidden', input == null); if (input != null) inp.value = input;
@@ -292,6 +298,7 @@
       buttons.forEach((label, i) => { const x = el('button', i === 0 ? 'primary' : ''); x.textContent = label; x.onclick = () => done(i); b.appendChild(x); });
       d.classList.remove('hidden'); document.addEventListener('keydown', key, true); if (input != null) { inp.focus(); inp.select(); } else b.firstChild.focus();
     });
+    const r = E.dlgQ.then(run); E.dlgQ = r.catch(() => {}); return r;
   }
   const alertBox = (title, message) => dlg(title, message, ['OK']);
   async function promptBox(title, label, def) { const ok = await dlg(title, label, ['OK', 'Cancel'], def); return ok === 0 ? (E.ui.dlg.querySelector('.mt-dlgin').value.trim() || null) : null; }
@@ -362,7 +369,7 @@
   }
 
   // ---------- start ----------
-  window.MaroText = { openRemote, openPaths, openLocal, newFile, closeAll, hasDirty: () => E.files.some(dirty) };
+  window.MaroText = { openRemote, openFiles, openLocal, newFile, closeAll, hasDirty: () => E.files.some(dirty) };
   buildUi();
   api.edit.onOpen(it => { if (it && it.sid) openRemote(it); });
   let closing = null; // two close requests at once (X on this window and on the main window) share one round of questions

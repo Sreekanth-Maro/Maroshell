@@ -1,12 +1,13 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const inv = (c, ...a) => ipcRenderer.invoke(c, ...a);
 const on = (c, cb) => ipcRenderer.on(c, (_e, ...a) => cb(...a));
+// Paths of dropped / picked File objects. Only real files the user dropped or chose have a path, so the page can never ask for an arbitrary path.
+const pathsOf = files => [...(files || [])].map(f => { try { return webUtils.getPathForFile(f); } catch { return ''; } }).filter(Boolean);
 
 contextBridge.exposeInMainWorld('api', {
   sessions: { list: () => inv('sessions:list'), save: s => inv('sessions:save', s), del: ids => inv('sessions:delete', ids), export: () => inv('sessions:export'), import: () => inv('sessions:import') },
   clip: { read: () => inv('clip:read'), write: t => ipcRenderer.send('clip:write', t) },
   pickKey: () => inv('dlg:openKey'),
-  filePath: f => webUtils.getPathForFile(f),
   rdp: { installFreerdp: () => inv('rdp:install-freerdp'), start: (id, cfg, rect) => inv('rdp:start', id, cfg, rect), cmd: (id, o) => ipcRenderer.send('rdp:cmd', id, o), close: id => ipcRenderer.send('rdp:close', id), onEvent: cb => on('rdp:event', cb) },
   version: () => inv('app:version'),
   platform: process.platform,
@@ -31,12 +32,12 @@ contextBridge.exposeInMainWorld('api', {
     open: it => inv('edit:open', it), openWindow: () => inv('edit:window'), targets: () => inv('edit:targets'),
     ready: () => ipcRenderer.send('editor:ready'), onOpen: cb => on('editor:open', cb), onCloseRequest: cb => on('editor:close-request', cb), closeReply: ok => ipcRenderer.send('editor:close-reply', !!ok),
     read: (id, p) => inv('edit:read', id, p), write: (id, p, buf, expect) => inv('edit:write', id, p, buf, expect),
-    localOpen: () => inv('edit:local-open'), localDrop: paths => inv('edit:local-drop', paths), localRead: p => inv('edit:local-read', p),
+    localOpen: () => inv('edit:local-open'), localDropFiles: files => inv('edit:local-drop', pathsOf(files)), localRead: p => inv('edit:local-read', p),
     localSave: (p, buf, expect) => inv('edit:local-save', p, buf, expect), localSaveAs: (name, buf) => inv('edit:local-saveas', name, buf)
   },
   sftp: {
     list: (id, d) => inv('sftp:list', id, d), mkdir: (id, d) => inv('sftp:mkdir', id, d),
     rename: (id, a, b) => inv('sftp:rename', id, a, b), del: (id, p, d) => inv('sftp:delete', id, p, d),
-    download: (id, items) => inv('sftp:download', id, items), upload: (id, dir, paths) => inv('sftp:upload', id, dir, paths)
+    download: (id, items) => inv('sftp:download', id, items), upload: (id, dir) => inv('sftp:upload', id, dir), uploadFiles: (id, dir, files) => inv('sftp:upload', id, dir, pathsOf(files))
   }
 });

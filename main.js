@@ -1,3 +1,6 @@
+// Name lookups (getaddrinfo) run on libuv's thread pool, which has only 4 threads by default. Checking many saved hosts must not leave a real
+// connection waiting for a free thread, so give the pool room before anything uses it.
+if (!process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = '32';
 const crypto = require('crypto');
 const { app, BrowserWindow, ipcMain, dialog, clipboard, safeStorage, Menu, screen, shell, net: enet } = require('electron');
 const path = require('path');
@@ -8,6 +11,7 @@ const { spawn, execFile } = require('child_process');
 const { Client } = require('ssh2');
 const { WebSocketServer } = require('ws');
 const P = require('./platform');
+const SIO = require('./sessionsio');
 const { IS_WIN, IS_LINUX } = P;
 
 // AppImage: the chrome-sandbox helper cannot be setuid inside the image, so Chromium's sandbox is unavailable there (same as every Electron AppImage).
@@ -81,7 +85,7 @@ const undecryptable = async s => !!s && String(s).startsWith('enc:') && !(await 
 const readJson = (f, d, strict) => {
   let txt;
   try { txt = fs.readFileSync(userFile(f), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return d; throw e; } // transient IO error: abort, never fall back to empty and overwrite
-  try { return JSON.parse(txt); } catch (e) {
+  try { return JSON.parse(txt.replace(/^\uFEFF/, '')); } catch (e) { // (Notepad on older Windows adds a byte-order mark when you save a file by hand)
     if (strict) throw new Error(f + ' is unreadable');
     try { fs.copyFileSync(userFile(f), userFile(f) + '.corrupt-' + Date.now()); } catch {} // keep the damaged file instead of silently replacing it
     return d;
@@ -91,46 +95,57 @@ const writeJson = (f, v) => {
   fs.mkdirSync(app.getPath('userData'), { recursive: true });
   const tmp = userFile(f) + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(v, null, 2)); fs.renameSync(tmp, userFile(f)); // atomic: never corrupt saved sessions
 };
+// The saved sessions as a clean list. A file that is not a list is kept as a backup and treated as empty; single broken entries are skipped,
+// so one bad entry can never hide every session or stop new ones from being saved.
+const readSessions = () => {
+  const v = readJson('sessions.json', []);
+  if (!Array.isArray(v)) { try { fs.copyFileSync(userFile('sessions.json'), userFile('sessions.json') + '.corrupt-' + Date.now()); } catch {} return []; }
+  return v.filter(x => x && typeof x === 'object' && !Array.isArray(x));
+};
 const open = async s => ({ ...s, password: await dec(s.password), passphrase: await dec(s.passphrase) });
 const seal = async s => ({ ...s, password: await enc(s.password), passphrase: await enc(s.passphrase) });
 const newId = () => crypto.randomUUID();
 
-ipcMain.handle('sessions:list', async () => { try { return await Promise.all(readJson('sessions.json', []).map(open)); } catch { return []; } });
-ipcMain.handle('sessions:save', async (_e, s) => {
+ipcMain.handle('sessions:list', async () => { try { return await Promise.all(readSessions().map(x => open(x).catch(() => null))).then(l => l.filter(Boolean)); } catch { return []; } });
+// Every change to sessions.json runs one after the other, so two quick saves (or a save during an import) can never overwrite each other.
+let sessionsChain = Promise.resolve();
+const serial = fn => (...a) => { const r = sessionsChain.then(() => fn(...a)); sessionsChain = r.catch(() => {}); return r; };
+ipcMain.handle('sessions:save', serial(async (_e, s) => {
   s.id = s.id || newId();
   const sealed = await seal(s);
-  const list = readJson('sessions.json', []); // read after the await so concurrent saves can't clobber each other
+  const list = readSessions();
   const i = list.findIndex(x => x.id === s.id);
   if (i >= 0) for (const f of ['password', 'passphrase']) if (!s[f] && await undecryptable(list[i][f])) sealed[f] = list[i][f]; // never overwrite a secret we merely failed to decrypt
   if (i >= 0) list[i] = sealed; else list.push(sealed);
   writeJson('sessions.json', list); return s.id;
-});
-ipcMain.handle('sessions:delete', (_e, ids) => { const set = new Set([].concat(ids)); writeJson('sessions.json', readJson('sessions.json', []).filter(s => !set.has(s.id))); });
+}));
+ipcMain.handle('sessions:delete', serial((_e, ids) => { const set = new Set([].concat(ids)); writeJson('sessions.json', readSessions().filter(s => !set.has(s.id))); }));
 ipcMain.handle('sessions:export', async () => {
   const r = await dialog.showSaveDialog(win, { title: 'Export sessions', defaultPath: 'maroshell-sessions.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
   if (r.canceled) return { canceled: true };
   const inc = dialog.showMessageBoxSync(win, { type: 'question', buttons: ['Without passwords', 'Include passwords (plain text)'], defaultId: 0, message: 'Include saved passwords in the export file?', detail: 'Passwords would be readable by anyone who gets the file.' }) === 1;
-  const list = (await Promise.all(readJson('sessions.json', []).map(open))).map(s => inc ? s : { ...s, password: '', passphrase: '' });
-  try { fs.writeFileSync(r.filePath, JSON.stringify(list, null, 2)); } catch (e) { return { error: 'Could not write the file: ' + e.message }; }
+  const list = (await Promise.all(readSessions().map(x => open(x).catch(() => null)))).filter(Boolean).map(s => inc ? s : { ...s, password: '', passphrase: '' });
+  try { fs.writeFileSync(r.filePath, JSON.stringify(list, null, 2), { mode: inc ? 0o600 : 0o644 }); if (inc) try { fs.chmodSync(r.filePath, 0o600); } catch {} } catch (e) { return { error: 'Could not write the file: ' + e.message }; } // a file with passwords is private to you
   return { count: list.length };
 });
-ipcMain.handle('sessions:import', async () => {
+ipcMain.handle('sessions:import', serial(async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Import sessions', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
   if (r.canceled) return { canceled: true };
   let incoming; try { incoming = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')); } catch { return { error: 'Not a valid sessions file' }; }
   if (!Array.isArray(incoming)) return { error: 'Not a valid sessions file' };
-  let n = 0;
-  const add = [];
-  const FIELDS = ['type', 'name', 'folder', 'host', 'port', 'username', 'authType', 'password', 'keyPath', 'passphrase', 'startup', 'tunnels', 'distro', 'bucket', 'region', 'endpoint', 'ftps', 'jump', 'autoReconnect', 'log'];
-  for (const raw of incoming) {
-    if (!raw || typeof raw !== 'object' || (!raw.host && !['local', 'wsl'].includes(raw.type))) continue;
-    const s = {}; for (const k of FIELDS) if (raw[k] !== undefined) s[k] = raw[k]; // whitelist: an imported file can never carry e.g. a custom "shell" to execute
-    if (s.host !== undefined) s.host = String(s.host); if (s.port !== undefined) s.port = Number(s.port) || undefined;
-    s.id = newId(); add.push(await seal(s)); n++;
+  const risky = SIO.riskyCount(incoming);
+  let keepRisky = true;
+  if (risky) {
+    const c = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Import without startup commands and tunnels', 'Import everything', 'Cancel'], defaultId: 0, cancelId: 2, title: 'Import sessions',
+      message: `${risky} session(s) in this file run a startup command or open port forwards when you connect.`, detail: 'A command typed automatically on connect runs on the server as you. Only keep them if you trust whoever made this file.' });
+    if (c === 2) return { canceled: true };
+    keepRisky = c === 1;
   }
-  const list = readJson('sessions.json', []); list.push(...add);
+  const add = SIO.normalizeImport(incoming, { keepRisky, newId }), n = add.length;
+  const sealedAll = []; for (const s of add) sealedAll.push(await seal(s));
+  const list = readSessions(); list.push(...sealedAll);
   writeJson('sessions.json', list); return { count: n };
-});
+}));
 
 ipcMain.handle('clip:read', () => clipboard.readText());
 ipcMain.on('clip:write', (_e, t) => clipboard.writeText(t));
@@ -180,19 +195,7 @@ ipcMain.handle('update:check', async () => {
 // ---------- one-click update: download the installer from this repo's release, verify SHA-256, install silently, restart ----------
 const UPDATE_PREFIX = `https://github.com/${REPO}/releases/download/`;
 let pendingUpdate = null; // set by update:check; the renderer never supplies URLs
-async function downloadVerified(fetchFn, exeUrl, sumsUrl, dest, onProgress) {
-  const crypto2 = require('crypto'); const { Readable } = require('stream'); const { pipeline } = require('stream/promises');
-  const sumsRes = await fetchFn(sumsUrl); if (!sumsRes.ok) throw new Error('could not download SHA256SUMS.txt (' + sumsRes.status + ')');
-  const sums = await sumsRes.text(); const name = path.basename(new URL(exeUrl).pathname);
-  const line = sums.split(/\r?\n/).map(l => l.trim().split(/\s+\*?/)).find(p => p[1] === name); const want = line && line[0].toLowerCase();
-  if (!want || !/^[0-9a-f]{64}$/.test(want)) throw new Error('no checksum published for ' + name);
-  const res = await fetchFn(exeUrl); if (!res.ok || !res.body) throw new Error('download failed (' + res.status + ')');
-  const total = Number(res.headers.get('content-length')) || 0; let got = 0; const hash = crypto2.createHash('sha256');
-  const counter = new (require('stream').Transform)({ transform(chunk, _enc, cb) { got += chunk.length; hash.update(chunk); if (total && onProgress) onProgress(Math.min(100, Math.floor(got * 100 / total))); cb(null, chunk); } });
-  try { await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(dest)); } catch (e) { try { fs.unlinkSync(dest); } catch {} throw e; }
-  if (hash.digest('hex') !== want) { try { fs.unlinkSync(dest); } catch {} throw new Error('checksum mismatch: the downloaded file is not the published installer, so it was deleted'); }
-  return dest;
-}
+const { downloadVerified } = require('./updatecore');
 // Run the installer directly (no PowerShell helper, which security software often blocks). The NSIS installer closes the
 // running app itself, installs silently and, with --force-run, starts the new version when it is done.
 function launchInstaller(installer) {
@@ -203,22 +206,28 @@ function launchInstaller(installer) {
 }
 // Old downloaded installers are left in %TEMP% because the installer is still running when the app quits; tidy them up at start.
 function cleanOldInstallers() {
-  if (!IS_WIN) return;
-  try { const t = app.getPath('temp'); for (const f of fs.readdirSync(t)) if (/^MaroShell-Setup-[\d.]+(-[\w.]+)?\.exe$/.test(f)) try { fs.unlinkSync(path.join(t, f)); } catch {} } catch {}
+  try { const t = app.getPath('temp'); for (const f of fs.readdirSync(t)) { if (IS_WIN && /^MaroShell-Setup-[\d.]+(-[\w.]+)?\.exe$/.test(f)) try { fs.unlinkSync(path.join(t, f)); } catch {} else if (/^maro-update-/.test(f)) try { fs.rmSync(path.join(t, f), { recursive: true, force: true }); } catch {} } } catch {}
 }
+let updating = false;
+const privateTemp = () => fs.mkdtempSync(path.join(app.getPath('temp'), 'maro-update-')); // a folder only this user can use, so nobody can swap the installer between check and install
 ipcMain.handle('update:install', async () => {
+  if (updating) return { ok: false, error: 'An update is already in progress.' };
+  updating = true;
+  try { return await installUpdate(); } finally { updating = false; }
+});
+async function installUpdate() {
   if (!(await closeEditor())) return { ok: false, error: 'Save or close the files open in MaroText first, then update again.' };
   const u = pendingUpdate;
   if (!u || !u.exe || !u.sums || !u.exe.startsWith(UPDATE_PREFIX) || !u.sums.startsWith(UPDATE_PREFIX)) return { ok: false, error: 'no update is available' };
   if (!app.isPackaged) return { ok: false, error: 'one-click update works in the installed app only' };
   try {
     if (IS_LINUX && u.kind === 'deb') { // .deb: download, verify, install through polkit (graphical password prompt), relaunch
-      const dest = path.join(app.getPath('temp'), path.basename(new URL(u.exe).pathname));
+      const tmpDir = privateTemp(), dest = path.join(tmpDir, path.basename(new URL(u.exe).pathname));
       await downloadVerified(enet.fetch.bind(enet), u.exe, u.sums, dest, p => send('update:progress', p));
       send('update:progress', 100);
       const env = P.cleanEnv(), pk = P.findExe(['pkexec'], env.PATH); let out = '';
       const code = await new Promise(res => { const c = spawn(pk, ['apt-get', 'install', '-y', dest], { env, stdio: ['ignore', 'pipe', 'pipe'] }); c.stdout.on('data', d => out = (out + d).slice(-1500)); c.stderr.on('data', d => out = (out + d).slice(-1500)); c.on('error', () => res(-1)); c.on('exit', res); });
-      try { fs.unlinkSync(dest); } catch {}
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
       if (code !== 0) return { ok: false, error: code === 126 || code === 127 ? 'Permission was not granted.' : 'The package install failed (code ' + code + '). ' + out.trim().split('\n').slice(-2).join(' ') };
       spawn('/bin/sh', ['-c', 'sleep 3; exec "$0"', process.execPath], { detached: true, stdio: 'ignore', env }).unref();
       setTimeout(() => app.quit(), 1000);
@@ -233,17 +242,19 @@ ipcMain.handle('update:install', async () => {
       setTimeout(() => app.quit(), 1000);
       return { ok: true };
     }
-    const dest = path.join(app.getPath('temp'), path.basename(new URL(u.exe).pathname));
+    const dest = path.join(privateTemp(), path.basename(new URL(u.exe).pathname));
     await downloadVerified(enet.fetch.bind(enet), u.exe, u.sums, dest, p => send('update:progress', p));
     await launchInstaller(dest);
     setTimeout(() => app.quit(), 1500);
     return { ok: true };
   } catch (e) { return { ok: false, error: e.message }; }
-});
+}
 ipcMain.handle('update:open', (_e, url) => { if (typeof url === 'string' && url.startsWith(`https://github.com/${REPO}/`)) shell.openExternal(url); });
+// At most 16 probes at a time (600 saved hosts used to open 600 sockets and 600 name lookups at once).
 ipcMain.handle('net:check', async (_e, targets) => {
-  const out = {};
-  await Promise.all(targets.map(async t => { out[t.id] = await probe(t.host, t.port); }));
+  const out = {}, list = (Array.isArray(targets) ? targets : []).filter(t => t && typeof t.id === 'string'); let next = 0;
+  const worker = async () => { while (next < list.length) { const t = list[next++]; out[t.id] = await probe(t.host, t.port); } };
+  await Promise.all(Array.from({ length: Math.min(16, list.length) }, worker));
   return out;
 });
 
@@ -253,6 +264,7 @@ const outText = (id, t) => send('ssh:data', id, Buffer.from(t, 'utf8').toString(
 
 function knownHostsCheck(host, port, hash) {
   const kh = readJson('known_hosts.json', {}, true); const k = `${host}:${port}`;
+  if (!kh || typeof kh !== 'object' || Array.isArray(kh)) throw new Error('known_hosts.json is not a valid host list'); // fail closed: never trust on a damaged list
   if (!kh[k]) { kh[k] = hash; writeJson('known_hosts.json', kh); return true; }
   return kh[k] === hash;
 }
@@ -418,11 +430,17 @@ function stopCwd(entry) { if (entry.cwdTimer) { clearInterval(entry.cwdTimer); e
 ipcMain.on('cwd:set', (_e, id, on) => { const c = conns.get(id); if (c && c.kind === 'ssh') on ? startCwd(c, id) : stopCwd(c); });
 
 // ---------- jump hosts (ProxyJump): connect through one or more saved SSH sessions ----------
-function authOpts(c) {
+const expandHome = p => String(p || '').replace(/^~(?=$|[\\/])/, os.homedir());
+function authOpts(c) { // throws a readable error when the sign-in method cannot work on this machine
   const o = {};
-  if (c.authType === 'key') { o.privateKey = fs.readFileSync(c.keyPath); if (c.passphrase) o.passphrase = c.passphrase; }
-  else if (c.authType === 'agent') o.agent = '\\\\.\\pipe\\openssh-ssh-agent';
-  else o.password = c.password;
+  if (c.authType === 'key') {
+    if (!c.keyPath) throw new Error('No private key file is set for this session.');
+    o.privateKey = fs.readFileSync(expandHome(c.keyPath)); if (c.passphrase) o.passphrase = c.passphrase;
+  } else if (c.authType === 'agent') {
+    const sock = IS_WIN ? '\\\\.\\pipe\\openssh-ssh-agent' : process.env.SSH_AUTH_SOCK; // Windows OpenSSH agent pipe, or the Unix agent socket
+    if (!sock) throw new Error('No SSH agent found (SSH_AUTH_SOCK is not set). Start ssh-agent and add your key with ssh-add, or choose another sign-in method.');
+    o.agent = sock;
+  } else o.password = c.password;
   return o;
 }
 function dialHop(h, sock, label) {
@@ -444,6 +462,7 @@ const forwardTo = (c, host, port) => new Promise((res, rej) => c.forwardOut('127
 async function throughJumps(cfg, entry) {
   const hops = cfg.jumps || []; let sock = null;
   for (let i = 0; i < hops.length; i++) {
+    if (entry.userClosed) throw new Error('Cancelled'); // the tab was closed while an earlier hop was still being dialled
     const h = hops[i]; const label = h.name || h.host;
     const c = await dialHop(h, sock, label); entry.jumps.push(c);
     const next = i + 1 < hops.length ? hops[i + 1] : cfg;
@@ -477,8 +496,10 @@ function connectSsh(tabId, cfg, resolve) {
   const client = new Client();
   const entry = { kind: 'ssh', client, stream: null, sftp: null, servers: [], jumps: [], live: false, exited: false, userClosed: false,
     write: b => entry.stream && entry.stream.write(b), resize: (c, r) => entry.stream && entry.stream.setWindow(r, c, 0, 0),
-    close: () => { entry.userClosed = true; stopMonitor(entry); stopCwd(entry); entry.servers.forEach(s => s.close()); try { client.end(); } catch {} setTimeout(() => { try { client.destroy(); } catch {} entry.jumps.forEach(j => { try { j.end(); } catch {} }); }, 1500); } };
-  entry.label = cfg.name || cfg.host; conns.set(tabId, entry);
+    close: () => { entry.userClosed = true; if (entry.signalClosed) entry.signalClosed(); stopMonitor(entry); stopCwd(entry); entry.servers.forEach(s => s.close()); try { client.end(); } catch {} setTimeout(() => { try { client.destroy(); } catch {} entry.jumps.forEach(j => { try { j.end(); } catch {} }); }, 1500); } };
+  entry.label = cfg.name || cfg.host;
+  entry.closedP = new Promise((_, rej) => { entry.signalClosed = () => rej(new Error('The connection was closed')); }); entry.closedP.catch(() => {}); // settles pending file-browser requests when the connection ends
+  conns.set(tabId, entry);
   let done = false, hostMismatch = false, khBroken = false;
   const fail = msg => { if (!done) { done = true; if (conns.get(tabId) === entry) conns.delete(tabId); try { client.end(); } catch {} entry.jumps.forEach(j => { try { j.end(); } catch {} }); resolve({ ok: false, error: msg }); } };
 
@@ -499,24 +520,24 @@ function connectSsh(tabId, cfg, resolve) {
     client.sftp((err, sftp) => { if (!err) { entry.files = sftpFiles(sftp); send('sftp:ready', tabId); } });
   });
   client.on('error', e => { if (!done) fail(khBroken ? 'known_hosts.json could not be read, so the server identity cannot be verified. Delete that file in the MaroShell data folder to reset trust, then reconnect.' : hostMismatch ? 'HOST KEY CHANGED for this server (possible man-in-the-middle). If the server was reinstalled, right-click the session > Forget host key.' : e.message); else outText(tabId, `\r\n\x1b[31m[connection error: ${e.message}]\x1b[0m\r\n`); });
-  client.on('close', () => { stopMonitor(entry); stopCwd(entry); entry.servers.forEach(s => s.close()); fail('Connection closed before it was established'); entry.jumps.forEach(j => { try { j.end(); } catch {} }); if (conns.get(tabId) === entry) conns.delete(tabId); send('ssh:closed', tabId, entry.live && !entry.exited && !entry.userClosed); });
+  client.on('close', () => { if (entry.signalClosed) entry.signalClosed(); stopMonitor(entry); stopCwd(entry); entry.servers.forEach(s => s.close()); fail('Connection closed before it was established'); entry.jumps.forEach(j => { try { j.end(); } catch {} }); if (conns.get(tabId) === entry) conns.delete(tabId); send('ssh:closed', tabId, entry.live && !entry.exited && !entry.userClosed); });
 
   const opts = {
     host: cfg.host, port: Number(cfg.port) || 22, username: cfg.username, readyTimeout: 20000, keepaliveInterval: 15000, tryKeyboard: true,
     hostHash: 'sha256', hostVerifier: h => { try { const ok = knownHostsCheck(cfg.host, opts.port, h); if (!ok) hostMismatch = true; return ok; } catch { khBroken = true; return false; } }
   };
   try {
-    if (cfg.authType === 'key') { opts.privateKey = fs.readFileSync(cfg.keyPath); if (cfg.passphrase) opts.passphrase = cfg.passphrase; }
-    else if (cfg.authType === 'agent') opts.agent = '\\\\.\\pipe\\openssh-ssh-agent';
-    else opts.password = cfg.password;
-    if (cfg.jumps && cfg.jumps.length) throughJumps(cfg, entry).then(sock => { if (conns.get(tabId) !== entry) { entry.jumps.forEach(j => { try { j.end(); } catch {} }); return; } opts.sock = sock; client.connect(opts); }).catch(e => fail(e.message));
+    Object.assign(opts, authOpts(cfg));
+    if (cfg.jumps && cfg.jumps.length) throughJumps(cfg, entry).then(sock => { if (conns.get(tabId) !== entry) { entry.jumps.forEach(j => { try { j.end(); } catch {} }); return fail('Cancelled'); } opts.sock = sock; client.connect(opts); }).catch(e => fail(e.message));
     else client.connect(opts);
   } catch (e) { fail(e.message); }
 }
 
+const okPort = n => Number.isInteger(n) && n >= 1 && n <= 65535;
 function startTunnel(entry, tabId, t) {
-  const lport = Number(t.lport), rport = Number(t.rport);
-  if (!lport || !rport || !t.rhost) return;
+  const lport = Number(t && t.lport), rport = Number(t && t.rport), rhost = String((t && t.rhost) || '').trim();
+  if (!okPort(lport) || !okPort(rport) || !rhost || /\s/.test(rhost)) { const c = x => String(x).replace(/[\x00-\x1f\x7f]/g, '').slice(0, 60); outText(tabId, `\r\n\x1b[31m[tunnel skipped: "${c(t && t.lport)}:${c(t && t.rhost)}:${c(t && t.rport)}" needs ports between 1 and 65535 and a host]\x1b[0m\r\n`); return; }
+  t = { ...t, rhost };
   const srv = net.createServer(sock => {
     sock.on('error', () => {}); // a client reset before forwardOut returns must not crash the app
     entry.client.forwardOut('127.0.0.1', sock.remotePort || 0, t.rhost, rport, (err, ch) => {
@@ -526,7 +547,7 @@ function startTunnel(entry, tabId, t) {
     });
   });
   srv.on('error', e => outText(tabId, `\r\n\x1b[31m[tunnel ${lport} failed: ${e.message}]\x1b[0m\r\n`));
-  srv.listen(lport, '127.0.0.1', () => outText(tabId, `\x1b[32m[tunnel] localhost:${lport} -> ${t.rhost}:${rport}\x1b[0m\r\n`));
+  try { srv.listen(lport, '127.0.0.1', () => outText(tabId, `\x1b[32m[tunnel] localhost:${lport} -> ${t.rhost}:${rport}\x1b[0m\r\n`)); } catch (e) { outText(tabId, `\r\n\x1b[31m[tunnel ${lport} failed: ${e.message}]\x1b[0m\r\n`); return; }
   entry.servers.push(srv);
 }
 
@@ -697,13 +718,26 @@ function startFreerdp(id, cfg, rect) {
   });
   return { ok: true };
 }
-ipcMain.handle('rdp:start', (_e, id, cfg, rect) => {
+// Quick TCP check before starting RDP: a refused connection or an unknown host is reported at once, instead of after the RDP engine's own 15-20 s timeout.
+const probeTcp = (host, port, ms = 3000) => new Promise(res => {
+  let s; const done = v => { try { s && s.destroy(); } catch {} res(v); };
+  try { s = net.connect({ host, port }); } catch { return res('error'); }
+  s.setTimeout(ms, () => done('timeout')); s.on('connect', () => done('ok'));
+  s.on('error', e => done(e.code === 'ECONNREFUSED' ? 'refused' : (e.code === 'ENOTFOUND' || e.code === 'EAI_AGAIN') ? 'nodns' : 'error'));
+});
+ipcMain.handle('rdp:start', async (_e, id, cfg, rect) => {
   const host = String(cfg.host || '');
   if (!/^[\w.\-:]+$/.test(host)) return { ok: false, error: 'Invalid host' };
+  if (cfg.port !== undefined && cfg.port !== '' && !okPort(Number(cfg.port))) return { ok: false, error: 'Invalid port (use 1 to 65535)' };
+  if (typeof id !== 'string') return { ok: false, error: 'bad id' };
+  const probe = await probeTcp(host, Number(cfg.port) || 3389);
+  if (probe === 'refused') return { ok: false, error: `Nothing is listening on ${host}:${Number(cfg.port) || 3389} (connection refused). Check the address and that Remote Desktop is turned on.` };
+  if (probe === 'nodns') return { ok: false, error: `Could not find the host "${host}". Check the name or address.` };
   if (!IS_WIN) return startFreerdp(id, cfg, rect);
   if (!fs.existsSync(rdpExe())) return { ok: false, error: 'rdphost.exe is missing (run: npm run build:rdp)' };
   const hwnd = win.getNativeWindowHandle().readBigUInt64LE(0).toString();
   const child = spawn(rdpExe(), ['--parent', hwnd], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  child.stdin.on('error', () => {}); // rdphost.exe can die while we are still writing to it (EPIPE): that must not take the app down
   rdps.set(id, child); rdpState.set(id, { rect, visible: true });
   let buf = '';
   child.stdout.on('data', d => {
@@ -746,158 +780,14 @@ ipcMain.on('ssh:resize', (_e, id, cols, rows) => { const c = conns.get(id); if (
 ipcMain.on('ssh:close', (_e, id) => { const c = conns.get(id); if (c) { c.close(); conns.delete(id); } });
 
 // ---------- file browsers: one interface for SFTP / FTP / S3 ----------
-const filesOf = id => { const c = conns.get(id); if (!c || !c.files) throw new Error('File browser not ready'); return c.files; };
+// File-browser calls on an SSH session end with an error when the connection closes, instead of waiting forever for an answer that never comes.
+const filesOf = id => {
+  const c = conns.get(id); if (!c || !c.files) throw new Error('File browser not ready');
+  if (!c.closedP) return c.files;
+  return new Proxy(c.files, { get: (t, k) => typeof t[k] === 'function' ? (...a) => Promise.race([t[k](...a), c.closedP]) : t[k] });
+};
 const wrap = fn => async (_e, ...a) => { try { return { ok: true, data: await fn(...a) }; } catch (e) { return { ok: false, error: e.message, code: e.code }; } };
-// MaroText: the largest file the editor opens, and the error raised when a file changed behind the editor's back
-const MAX_EDIT = 100 * 1024 * 1024;
-const changedErr = () => Object.assign(new Error('The file was changed by someone else after you opened it.'), { code: 'CHANGED' });
-const tooBig = () => new Error('This file is larger than 100 MB, which is too big to edit here. Download it instead.');
-const p = (o, m, ...a) => new Promise((res, rej) => o[m](...a, (e, r) => e ? rej(e) : res(r)));
-const safeName = n => { n = String(n == null ? '' : n); if (!n || n === '.' || n === '..' || /[\\/:\0]/.test(n)) throw new Error('Refusing unsafe remote file name: ' + n); return n; };
-const inside = (root, p) => { const r = path.resolve(root), q = path.resolve(p); if (q !== r && !q.startsWith(r + path.sep)) throw new Error('Refusing to write outside the chosen folder'); return p; };
-const sortItems = items => items.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name));
-const posix = (a, b) => (a.endsWith('/') ? a : a + '/') + b;
-
-function sftpFiles(sftp) {
-  const fastGet = (r, l) => new Promise((res, rej) => sftp.fastGet(r, l, e => { if (e) { try { fs.unlinkSync(l); } catch {} rej(e); } else res(); }));
-  const fastPut = (l, r) => new Promise((res, rej) => sftp.fastPut(l, r, e => e ? rej(e) : res()));
-  const isDirEntry = async (dir, i) => { if (i.attrs.isDirectory()) return true; if (!String(i.longname || '').startsWith('l')) return false; try { return (await p(sftp, 'stat', dir + '/' + i.filename)).isDirectory(); } catch { return false; } };
-  const down = async (remote, local, isDir) => {
-    if (!isDir) return fastGet(remote, local);
-    fs.mkdirSync(local, { recursive: true });
-    for (const i of await p(sftp, 'readdir', remote)) await down(remote + '/' + i.filename, inside(local, path.join(local, safeName(i.filename))), await isDirEntry(remote, i));
-  };
-  const up = async (local, remote) => {
-    if (fs.statSync(local).isDirectory()) { try { await p(sftp, 'mkdir', remote); } catch {} for (const n of fs.readdirSync(local)) await up(path.join(local, n), remote + '/' + n); }
-    else await fastPut(local, remote);
-  };
-  const rm = async (f, d) => {
-    if (d) { for (const i of await p(sftp, 'readdir', f)) await rm(f + '/' + i.filename, i.attrs.isDirectory()); await p(sftp, 'rmdir', f); }
-    else await p(sftp, 'unlink', f);
-  };
-  return {
-    async list(dir) {
-      const real = await p(sftp, 'realpath', dir || '.');
-      const list = await p(sftp, 'readdir', real);
-      const dirs = await Promise.all(list.map(i => isDirEntry(real, i)));
-      return { path: real, items: sortItems(list.map((i, n) => ({ name: i.filename, dir: dirs[n], size: i.attrs.size, mtime: i.attrs.mtime * 1000 }))) };
-    },
-    async read(f) {
-      const st = await p(sftp, 'stat', f); if (st.size > MAX_EDIT) throw tooBig();
-      return { data: await p(sftp, 'readFile', f), size: st.size, mtime: st.mtime * 1000 };
-    },
-    async write(f, buf, expect) { // written in place, so owner, permissions and links of the file stay as they were
-      let cur = null; try { cur = await p(sftp, 'stat', f); } catch {}
-      if (expect != null && cur && cur.mtime * 1000 !== expect) throw changedErr();
-      await p(sftp, 'writeFile', f, Buffer.from(buf), cur ? {} : { mode: 0o644 });
-      const st = await p(sftp, 'stat', f); if (st.size !== buf.length) throw new Error(`The server stored ${st.size} bytes instead of ${buf.length}. Save again before closing the file.`);
-      return { mtime: st.mtime * 1000 };
-    },
-    mkdir: d => p(sftp, 'mkdir', d), rename: (a, b) => p(sftp, 'rename', a, b), del: rm,
-    async download(items, localDir) { for (const it of items) await down(it.path, inside(localDir, path.join(localDir, safeName(it.name))), it.dir); },
-    async upload(remoteDir, locals) { for (const l of locals) await up(l, posix(remoteDir, path.basename(l))); }
-  };
-}
-
-function ftpFiles(client) {
-  let chain = Promise.resolve(); // basic-ftp is not concurrency-safe: serialise every operation
-  const q = fn => { const r = chain.then(fn); chain = r.catch(() => {}); return r; };
-  return {
-    list: dir => q(async () => {
-      const cwd = !dir || dir === '.' ? await client.pwd() : dir;
-      const list = await client.list(cwd);
-      return { path: cwd, items: sortItems(list.filter(i => i.name !== '.' && i.name !== '..').map(i => ({ name: i.name, dir: i.isDirectory, size: i.size, mtime: i.modifiedAt ? +i.modifiedAt : 0 }))) };
-    }),
-    read: f => q(async () => {
-      let size = null; try { size = await client.size(f); } catch {} if (size > MAX_EDIT) throw tooBig();
-      const chunks = []; await client.downloadTo(new (require('stream').Writable)({ write(c, _e, cb) { chunks.push(c); cb(); } }), f);
-      let mtime = null; try { mtime = +(await client.lastMod(f)); } catch {}
-      const data = Buffer.concat(chunks); return { data, size: data.length, mtime };
-    }),
-    write: (f, buf, expect) => q(async () => {
-      if (expect != null) { let m = null; try { m = +(await client.lastMod(f)); } catch {} if (m != null && m !== expect) throw changedErr(); }
-      await client.uploadFrom(require('stream').Readable.from([Buffer.from(buf)]), f);
-      let mtime = null; try { mtime = +(await client.lastMod(f)); } catch {}
-      return { mtime };
-    }),
-    mkdir: d => q(() => client.send('MKD ' + d)),
-    rename: (a, b) => q(() => client.rename(a, b)),
-    del: (f, isDir) => q(() => isDir ? client.removeDir(f) : client.remove(f)),
-    download: (items, localDir) => q(async () => { for (const it of items) { const l = inside(localDir, path.join(localDir, safeName(it.name))); it.dir ? await client.downloadToDir(l, it.path) : await client.downloadTo(l, it.path); } }),
-    upload: (remoteDir, locals) => q(async () => { for (const l of locals) { const r = posix(remoteDir, path.basename(l)); fs.statSync(l).isDirectory() ? await client.uploadFromDir(l, r) : await client.uploadFrom(l, r); } })
-  };
-}
-
-function s3Files(s3, fixedBucket) {
-  const S = require('@aws-sdk/client-s3'); const { Upload } = require('@aws-sdk/lib-storage'); const { pipeline } = require('stream/promises');
-  const split = p0 => {
-    const parts = String(p0 || '/').split('/').filter(Boolean);
-    return fixedBucket ? { bucket: fixedBucket, key: parts.join('/') } : { bucket: parts[0] || '', key: parts.slice(1).join('/') };
-  };
-  const norm = p0 => '/' + String(p0 === '.' || !p0 ? '' : p0).split('/').filter(Boolean).join('/');
-  const listAll = async (bucket, prefix, delimiter) => {
-    const out = { dirs: [], files: [] }; let token;
-    do {
-      const r = await s3.send(new S.ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, Delimiter: delimiter, ContinuationToken: token }));
-      for (const c of r.CommonPrefixes || []) out.dirs.push(c.Prefix);
-      for (const o of r.Contents || []) out.files.push(o);
-      token = r.IsTruncated ? r.NextContinuationToken : undefined;
-    } while (token);
-    return out;
-  };
-  const pre = key => key ? key.replace(/\/+$/, '') + '/' : '';
-  return {
-    async list(dir) {
-      const pth = norm(dir), { bucket, key } = split(pth);
-      if (!bucket) { const r = await s3.send(new S.ListBucketsCommand({})); return { path: '/', items: sortItems((r.Buckets || []).map(b => ({ name: b.Name, dir: true, size: 0, mtime: +b.CreationDate || 0 }))) }; }
-      const prefix = pre(key), { dirs, files } = await listAll(bucket, prefix, '/');
-      return { path: pth, items: sortItems([...dirs.map(d => ({ name: d.slice(prefix.length).replace(/\/$/, ''), dir: true, size: 0, mtime: 0 })),
-        ...files.filter(o => o.Key !== prefix).map(o => ({ name: o.Key.slice(prefix.length), dir: false, size: o.Size, mtime: +o.LastModified || 0 }))]) };
-    },
-    async read(f) {
-      const { bucket, key } = split(f); if (!key) throw new Error('Choose a file, not a bucket');
-      const r = await s3.send(new S.GetObjectCommand({ Bucket: bucket, Key: key })); if (r.ContentLength > MAX_EDIT) throw tooBig();
-      const data = Buffer.from(await r.Body.transformToByteArray()); return { data, size: data.length, mtime: +r.LastModified || null };
-    },
-    async write(f, buf, expect) {
-      const { bucket, key } = split(f); if (!key) throw new Error('Choose a file name inside the bucket');
-      if (expect != null) { const h = await s3.send(new S.HeadObjectCommand({ Bucket: bucket, Key: key })).catch(() => null); if (h && +h.LastModified !== expect) throw changedErr(); }
-      await s3.send(new S.PutObjectCommand({ Bucket: bucket, Key: key, Body: Buffer.from(buf) }));
-      const h = await s3.send(new S.HeadObjectCommand({ Bucket: bucket, Key: key })).catch(() => null); return { mtime: h ? +h.LastModified : null };
-    },
-    async mkdir(d) { const { bucket, key } = split(d); if (!bucket) throw new Error('Invalid path'); if (!key) await s3.send(new S.CreateBucketCommand({ Bucket: bucket })); else await s3.send(new S.PutObjectCommand({ Bucket: bucket, Key: pre(key), Body: '' })); },
-    async rename(a, b) {
-      const A = split(a), B = split(b); if (!A.key || !B.key) throw new Error('Buckets cannot be renamed');
-      const head = await s3.send(new S.HeadObjectCommand({ Bucket: A.bucket, Key: A.key })).catch(() => null);
-      if (!head) throw new Error('Renaming folders is not supported on S3; rename files only');
-      await s3.send(new S.CopyObjectCommand({ Bucket: B.bucket, Key: B.key, CopySource: A.bucket + '/' + A.key.split('/').map(encodeURIComponent).join('/') }));
-      await s3.send(new S.DeleteObjectCommand({ Bucket: A.bucket, Key: A.key }));
-    },
-    async del(p0, isDir) {
-      const { bucket, key } = split(p0); if (!key) throw new Error('Deleting a whole bucket is not supported');
-      const keys = isDir ? (await listAll(bucket, pre(key))).files.map(o => o.Key) : [key];
-      for (let i = 0; i < keys.length; i += 1000) { const r = await s3.send(new S.DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys.slice(i, i + 1000).map(Key => ({ Key })), Quiet: true } })); if (r && r.Errors && r.Errors.length) throw new Error(r.Errors.length + ' object(s) could not be deleted: ' + (r.Errors[0].Message || r.Errors[0].Code)); }
-      if (isDir && !keys.includes(pre(key))) await s3.send(new S.DeleteObjectCommand({ Bucket: bucket, Key: pre(key) })).catch(() => {});
-    },
-    async download(items, localDir) {
-      const get = async (bucket, k, dest) => { fs.mkdirSync(path.dirname(dest), { recursive: true }); const r = await s3.send(new S.GetObjectCommand({ Bucket: bucket, Key: k })); await pipeline(r.Body, fs.createWriteStream(dest)); };
-      for (const it of items) {
-        const { bucket, key } = split(it.path);
-        if (!it.dir) { await get(bucket, key, inside(localDir, path.join(localDir, safeName(it.name)))); continue; }
-        const prefix = pre(key);
-        for (const o of (await listAll(bucket, prefix)).files) if (!o.Key.endsWith('/')) { const segs = o.Key.slice(prefix.length).split('/'); segs.forEach(safeName); await get(bucket, o.Key, inside(localDir, path.join(localDir, safeName(it.name), ...segs))); }
-      }
-    },
-    async upload(remoteDir, locals) {
-      const { bucket, key } = split(remoteDir); if (!bucket) throw new Error('Open a bucket first');
-      const put = async (l, k) => {
-        if (fs.statSync(l).isDirectory()) { for (const n of fs.readdirSync(l)) await put(path.join(l, n), k + '/' + n); return; }
-        await new Upload({ client: s3, params: { Bucket: bucket, Key: k, Body: fs.createReadStream(l) } }).done();
-      };
-      for (const l of locals) await put(l, key ? pre(key) + path.basename(l) : path.basename(l));
-    }
-  };
-}
+const { MAX_EDIT, changedErr, tooBig, p, safeName, inside, partName, finishPart, sortItems, posix, sftpFiles, ftpFiles, s3Files } = require('./filebackends');
 
 // ---------- MaroText: its own window (one window, one tab per file) ----------
 let edWin = null, edReady = false, edQueue = [], edForce = false, edPending = null, quitting = false, mainClosing = false;
@@ -919,6 +809,7 @@ function openEditor(item) {
   w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   w.webContents.on('will-navigate', e => e.preventDefault());
   w.on('page-title-updated', e => e.preventDefault()); // the page sets its own title; keep MaroText's
+  w.webContents.on('render-process-gone', () => { edForce = true; try { w.destroy(); } catch {} }); // a crashed editor must not block closing the app
   w.on('close', e => { if (edForce || quitting) return; e.preventDefault(); w.webContents.send('editor:close-request'); }); // the page asks about unsaved files, then answers
   w.on('closed', () => { if (edWin === w) { edWin = null; edReady = false; edQueue = []; edForce = false; } if (edPending) { const r = edPending; edPending = null; r(true); } });
   w.loadFile(path.join(__dirname, 'renderer', 'editor.html'));
@@ -1001,7 +892,9 @@ ipcMain.handle('sftp:upload', wrap(async (id, remoteDir, localPaths) => {
     if (r.canceled) return { canceled: true };
     localPaths = r.filePaths;
   }
-  await f.upload(remoteDir, localPaths); return { count: localPaths.length };
+  localPaths = (Array.isArray(localPaths) ? localPaths : []).filter(x => typeof x === 'string' && x && fs.existsSync(x));
+  if (!localPaths.length) throw new Error('Nothing to upload');
+  await f.upload(String(remoteDir), localPaths); return { count: localPaths.length };
 }));
 
 // ---------- FTP / FTPS ----------
@@ -1033,10 +926,15 @@ async function connectS3(tabId, cfg, resolve) {
 ipcMain.handle('serial:list', async () => { try { const { SerialPort } = require('serialport'); return (await SerialPort.list()).map(p0 => ({ path: p0.path, name: p0.friendlyName || p0.manufacturer || '' })); } catch { return []; } });
 function connectSerial(tabId, cfg, resolve) {
   let SerialPort; try { ({ SerialPort } = require('serialport')); } catch (e) { return resolve({ ok: false, error: 'Serial support unavailable: ' + e.message }); }
-  const port = new SerialPort({ path: cfg.host, baudRate: Number(cfg.port) || 115200, dataBits: 8, parity: 'none', stopBits: 1, autoOpen: false });
+  const baud = Number(cfg.port) || 115200;
+  if (!Number.isInteger(baud) || baud < 50 || baud > 4000000) return resolve({ ok: false, error: 'Baud rate must be a whole number between 50 and 4000000.' });
+  let port; try { port = new SerialPort({ path: String(cfg.host || ''), baudRate: baud, dataBits: 8, parity: 'none', stopBits: 1, autoOpen: false }); } catch (e) { return resolve({ ok: false, error: e.message }); }
+  let cancelled = false;
+  const entry = { kind: 'serial', write: b => port.write(b), resize() {}, close: () => { cancelled = true; try { port.close(); } catch {} conns.delete(tabId); } };
+  conns.set(tabId, entry); // registered before open(), so closing the tab while the port is still opening cannot leak it
   port.open(err => {
-    if (err) return resolve({ ok: false, error: err.message });
-    conns.set(tabId, { kind: 'serial', write: b => port.write(b), resize() {}, close: () => { try { port.close(); } catch {} } });
+    if (err) { if (conns.get(tabId) === entry) conns.delete(tabId); return resolve({ ok: false, error: err.message }); }
+    if (cancelled) { try { port.close(); } catch {} return resolve({ ok: false, error: 'Cancelled' }); }
     port.on('data', d => send('ssh:data', tabId, d.toString('binary')));
     port.on('close', () => { if (conns.delete(tabId)) send('ssh:closed', tabId); });
     port.on('error', e => outText(tabId, `\r\n\x1b[31m[serial error: ${e.message}]\x1b[0m\r\n`));
@@ -1047,6 +945,8 @@ function connectSerial(tabId, cfg, resolve) {
 // ---------- VNC: one-shot local WebSocket <-> TCP bridge for noVNC ----------
 ipcMain.handle('vnc:open', (_e, host, port) => new Promise(resolve => {
   if (!/^[\w.\-:]+$/.test(String(host))) return resolve({ ok: false, error: 'Invalid host' });
+  const vport = port === undefined || port === null || port === '' ? 5900 : Number(port);
+  if (!Number.isInteger(vport) || vport < 1 || vport > 65535) return resolve({ ok: false, error: 'Invalid port (use 1 to 65535)' });
   const token = crypto.randomBytes(16).toString('hex');
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, path: '/' + token });
   let used = false;
@@ -1054,7 +954,7 @@ ipcMain.handle('vnc:open', (_e, host, port) => new Promise(resolve => {
   wss.on('listening', () => resolve({ ok: true, port: wss.address().port, token }));
   wss.on('connection', ws => {
     used = true; clearTimeout(timer);
-    const sock = net.connect({ host, port: Number(port) || 5900 });
+    let sock; try { sock = net.connect({ host, port: vport }); } catch { return ws.close(); }
     sock.on('data', d => { if (ws.readyState === 1) ws.send(d); });
     sock.on('close', () => ws.close()); sock.on('error', () => ws.close());
     ws.on('message', d => sock.write(d)); ws.on('close', () => { sock.destroy(); wss.close(); }); ws.on('error', () => sock.destroy());

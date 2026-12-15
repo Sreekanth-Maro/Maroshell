@@ -16,8 +16,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - name: Editor unit tests
-        run: node tools/test-editor.js
+      - name: Unit tests (editor codec, session import, platform helpers, update download)
+        run: npm test
       - run: npm run dist:win
       - uses: actions/upload-artifact@v4
         with:
@@ -37,8 +37,8 @@ jobs:
           sudo apt-get install -y xvfb libgbm1 libnss3 libxss1 libxtst6 libxkbfile1 libsecret-1-0 libnotify4 freerdp3-x11 xdotool
           sudo apt-get install -y libasound2t64 || sudo apt-get install -y libasound2
       - run: npm ci            # compiles node-pty for Linux (needs python3, make, g++: all present on the runner)
-      - name: Editor unit tests
-        run: node tools/test-editor.js
+      - name: Unit tests (editor codec, session import, platform helpers, update download)
+        run: npm test
       - name: Bundle FreeRDP (the app ships its own RDP client, so nothing needs installing)
         run: sh tools/bundle-freerdp.sh
       - run: npm run dist:linux

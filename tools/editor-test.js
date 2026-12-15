@@ -32,11 +32,18 @@ const done = code => { try { app.kill(); } catch {} setTimeout(() => process.exi
   for (let i = 0; i < 60 && !(await ev('!!window.monaco && monaco.editor.getEditors().length === 1')); i++) await sleep(250);
   await M.ev('document.getElementById("btnEdit").click()'); await sleep(600);
   ok('pressing Edit again reuses the same window', (await pages()).length === 2);
+  // open local files the way a user does: real File objects (here from a hidden file input), never raw paths typed by the page
+  const openFilesIn = async paths => {
+    await ev(`(() => { const o = document.getElementById('__qa'); if (o) o.remove(); const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.id = '__qa'; i.style.display = 'none'; document.body.appendChild(i); return 1; })()`);
+    const doc = await send('DOM.getDocument'); const q = await send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#__qa' });
+    await send('DOM.setFileInputFiles', { nodeId: q.nodeId, files: paths });
+    return ev(`MaroText.openFiles([...document.getElementById('__qa').files])`);
+  };
   const wr = (n, data) => { const p = path.join(work, n); fs.writeFileSync(p, data); return p; };
 
   // ---- open a local UTF-8 file with CRLF line endings
   const f1 = wr('hello.py', 'print("héllo")\r\nx = 1\r\n');
-  await ev(`MaroText.openPaths(${JSON.stringify([f1])})`);
+  await openFilesIn([f1]);
   for (let i = 0; i < 40 && !(await ev('!!window.monaco && monaco.editor.getEditors().length > 0 && !!monaco.editor.getEditors()[0].getModel()')); i++) await sleep(500);
   ok('editor loads Monaco', await ev('!!window.monaco && monaco.editor.getEditors().length === 1'));
   ok('window title shows the file', await ev('document.title') === 'hello.py - MaroText', await ev('document.title'));
@@ -72,7 +79,7 @@ const done = code => { try { app.kill(); } catch {} setTimeout(() => process.exi
 
   // ---- a Windows-1252 file round-trips byte for byte
   const raw = Buffer.from([0x63, 0x61, 0x66, 0xE9, 0x20, 0x93, 0x71, 0x94, 0x0A]); const f2 = wr('latin.txt', raw);
-  await ev(`MaroText.openPaths(${JSON.stringify([f2])})`); await sleep(1500);
+  await openFilesIn([f2]); await sleep(1500);
   ok('non-UTF-8 file detected as Windows-1252', (await ev('document.querySelector("[data-s=enc]").textContent')).startsWith('Windows-1252'));
   await ev('(() => { const e = monaco.editor.getEditors()[0]; e.focus(); e.setPosition({ lineNumber: 2, column: 1 }); return 1; })()'); await send('Input.insertText', { text: 'ñ' });
   await key('s', 'KeyS', 83, 2); await sleep(1000);
@@ -89,7 +96,7 @@ const done = code => { try { app.kill(); } catch {} setTimeout(() => process.exi
 
   // ---- a 3 MB file opens quickly and stays responsive
   const big = wr('big.log', Array.from({ length: 60000 }, (_, i) => `2026-01-01 12:00:00 INFO line ${i} some log text here for size`).join('\n')); const t0 = Date.now();
-  await ev(`MaroText.openPaths(${JSON.stringify([big])})`);
+  await openFilesIn([big]);
   for (let i = 0; i < 60 && !(await ev('[...document.querySelectorAll(".mt-tab .mt-tn")].some(e => e.textContent === "big.log")')); i++) await sleep(250);
   const took = Date.now() - t0; ok('a 3 MB file opens in under 6 seconds', took < 6000, took + ' ms, ' + fs.statSync(big).size + ' bytes');
   ok('large file shows all its lines', await ev('monaco.editor.getEditors()[0].getModel().getLineCount()') === 60000);

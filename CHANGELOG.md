@@ -1,5 +1,42 @@
 # Changelog
 
+## 2.6.1
+**A full end-to-end quality pass on Windows and Linux: 38 bugs and weak spots fixed.** Every feature was driven through the real app against real SSH, jump-host, FTP, S3, Telnet and VNC servers (about 400 automated checks per platform), and the code was reviewed from three independent angles.
+
+**Data loss and safety**
+- **Deleting a link to a folder in the file browser used to delete the folder's contents** (SFTP). It now removes only the link.
+- **A failed download no longer destroys a file that was already there** (SFTP, FTP and S3 download to a side file and rename it into place).
+- **Typing while a file is being saved no longer marks the typed text as saved** in MaroText, and closing a file that is already gone no longer closes another one.
+- Two quick questions in MaroText can no longer overwrite each other (this could block closing the window), and opening the same remote file twice quickly no longer creates two tabs.
+- Saved-session changes are applied one at a time, so quick saves can never lose each other. A damaged `sessions.json` (cut off, wrong shape, junk entries, empty, or saved by Notepad with a byte-order mark) no longer hides your sessions or stops you saving: a backup is kept and the good entries are used.
+- A sessions file exported with passwords is readable by you only.
+- Importing a sessions file warns about sessions that type a command or open port forwards on connect, cleans odd values, and keeps jump hosts pointing at the imported copies.
+
+**Crashes and hangs**
+- A port-forward with an invalid port (for example 99999) used to crash the app when the session connected. Invalid forwards are now skipped with a message; ports are checked everywhere (session dialog, import, VNC, RDP, serial).
+- A broken pipe to the Windows RDP helper could crash the app.
+- Closing a tab while the jump host was still being contacted could leave the connection attempt hanging, and file-browser requests now end with an error when their connection closes instead of waiting forever.
+- A crashed MaroText window can no longer block closing the app.
+- With hundreds of saved hosts, the online/offline check no longer makes a new connection wait (on Linux a connection took 11 seconds while 600 hosts were being checked; now under half a second). At most 16 hosts are checked at a time, and a slow check is never started twice.
+
+**Security**
+- The update installer is downloaded into a private folder and created exclusively, so another user on the same computer cannot swap it between the check and the install (this mattered most for the Linux `.deb`, which is installed as root).
+- The page can no longer hand the app arbitrary file paths: dropped files are turned into paths inside the trusted layer, and only from real file objects.
+- Recursive downloads and uploads no longer follow links to folders (no more endless loops).
+- A damaged `known_hosts.json` fails closed instead of trusting every server.
+
+**Behaviour**
+- **SSH agent sign-in now works on Linux** (it only worked on Windows). A key path starting with `~` works, and a missing key file gets a clear message.
+- "Connect all" in a folder opened the sessions as nested splits; each now gets its own tab. Reconnecting one pane of a split keeps the layout and the tab.
+- Quick connect: `10.0.0.5` no longer opens a saved session called `10.0.0.50`; IPv6 (`[::1]:22`) works; ports are checked.
+- The session dialog tells you what is wrong (empty host, bad port, malformed port-forward line) instead of silently doing nothing.
+- With MultiExec on, a program's terminal queries (cursor position, device attributes) no longer leak their answers into the other panes.
+- The file-browser panel only follows the terminal folder in SSH sessions, refreshes after a failed delete, and never shows an older listing over a newer one.
+- RDP to a refused port or an unknown host says so at once instead of after about 17 seconds.
+- VNC passwords keep leading and trailing spaces; syntax colouring resets after an auto-reconnect; choosing a drive or `/` as the download folder works; closing a dropped VNC tab no longer logs a library error.
+
+**Testing:** new test suites (`npm test` and `tools/qa/`) cover the file backends (SFTP, FTP, S3), every sign-in method, jump hosts, tunnels, auto-reconnect, host keys, terminal features, every protocol, damaged data files, update download integrity, scale (600 sessions) and more, on Windows and Linux.
+
 ## 2.6.0
 **MaroText opens in its own window, and double-clicking a file always opens it there.**
 - **Double-click a file** in the SFTP / FTP / S3 browser and the editor window opens with that file. The "Double-click a file" setting from 2.5.0 is gone: there is nothing to switch on. Images, archives and other binary-looking files still download on double-click; right-click → **Edit in MaroText** opens any file.

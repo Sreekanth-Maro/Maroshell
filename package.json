@@ -1,6 +1,6 @@
 {
   "name": "maroshell",
-  "version": "2.6.0",
+  "version": "2.6.1",
   "description": "MaroShell - SSH, SFTP, VNC, RDP and local terminal client for Windows and Linux",
   "main": "main.js",
   "author": "MaroConnect",
@@ -12,7 +12,7 @@
     "icon": "electron tools/makeicon.js",
     "build:rdp": "node tools/build-rdphost.js",
     "smoke": "node tools/smoke.js",
-    "test": "node tools/test-editor.js"
+    "test": "node tools/test-editor.js && node tools/test-sessionsio.js && node tools/test-platform.js && node tools/test-update.js"
   },
   "build": {
     "appId": "com.maroshell.app",
@@ -21,6 +21,9 @@
     "files": [
       "main.js",
       "platform.js",
+      "sessionsio.js",
+      "filebackends.js",
+      "updatecore.js",
       "preload.js",
       "renderer/**/*",
       "!node_modules/monaco-editor/{esm,dev,min-maps}/**",
