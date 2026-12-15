@@ -67,7 +67,13 @@ The bar for RDP reads the remote Windows machine over WMI/WinRM with the saved R
 - **RDP** uses Windows' built-in RDP client control (`mstscax.dll`) hosted by a small helper, `rdphost.exe`, which is drawn as a borderless window over the tab. It is hidden automatically while a menu or dialog is open. Inside it, use Windows' own shortcuts (e.g. `Ctrl+Alt+End` for Ctrl+Alt+Del).
 - S3: folders cannot be renamed; deleting a whole bucket is intentionally unsupported.
 - **Linux differences:** RDP runs in FreeRDP (Microsoft's RDP control only exists on Windows) and its window is embedded in the tab when you are logged in to an X11 session (on Ubuntu choose "Ubuntu on Xorg" on the login screen). On a Wayland session it opens in its own window instead; `MARO_FORCE_X11=1` forces XWayland to try the embed there. *Monitoring an RDP host* needs the Windows version (it uses PowerShell); SSH hosts, including Windows servers over SSH, are monitored on both. *WSL sessions* are Windows-only. Without a keyring, saved passwords are stored unprotected and the session dialog says so.
-- Not yet tested: serial devices, key/agent login against real servers, a full RDP/VNC desktop session on a real remote host.
+- Not covered by the automated tests: a full RDP desktop session on a real Windows host, real AWS S3, the native close prompt for unsaved files, and a real Ubuntu desktop session (see Testing).
+
+## Testing
+
+`npm test` runs the unit tests (editor text codec, session import, platform helpers, update download and checksum check). CI runs them on Windows and Linux before every release, then smoke-tests the packaged app.
+
+The deeper end-to-end suites are in `tools/qa/`. They drive the real packaged app over the Chrome DevTools protocol against SSH (with a jump host), FTP, S3, Telnet and VNC servers started in Docker, and cover sign-in methods, tunnels, auto-reconnect, host keys, terminal features, file browsing, monitoring, serial (Linux), damaged data files and 600 saved sessions. Run them with a scratch profile (`--user-data-dir`), never your real one. Release 2.6.1 passed about 400 checks per platform on Windows and Linux.
 
 ## License
 
