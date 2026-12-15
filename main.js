@@ -730,7 +730,7 @@ ipcMain.handle('rdp:start', async (_e, id, cfg, rect) => {
   if (!/^[\w.\-:]+$/.test(host)) return { ok: false, error: 'Invalid host' };
   if (cfg.port !== undefined && cfg.port !== '' && !okPort(Number(cfg.port))) return { ok: false, error: 'Invalid port (use 1 to 65535)' };
   if (typeof id !== 'string') return { ok: false, error: 'bad id' };
-  const probe = await probeTcp(host, Number(cfg.port) || 3389);
+  const probe = process.env.MARO_SKIP_RDP_PROBE ? 'open' : await probeTcp(host, Number(cfg.port) || 3389); // the env switch is for the smoke test, which uses a made-up host
   if (probe === 'refused') return { ok: false, error: `Nothing is listening on ${host}:${Number(cfg.port) || 3389} (connection refused). Check the address and that Remote Desktop is turned on.` };
   if (probe === 'nodns') return { ok: false, error: `Could not find the host "${host}". Check the name or address.` };
   if (!IS_WIN) return startFreerdp(id, cfg, rect);

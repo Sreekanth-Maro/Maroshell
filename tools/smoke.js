@@ -9,7 +9,7 @@ const extra = process.argv.slice(3), port = 9400 + Math.floor(Math.random() * 40
 const want = require('../package.json').version, linux = process.platform === 'linux';
 const bundledMode = !!process.env.SMOKE_BUNDLED; // Linux: test the FreeRDP that ships inside the app instead of a stand-in
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'maro-smoke-')); fs.writeFileSync(path.join(prof, 'sessions.json'), '[]');
-const env = { ...process.env };
+const env = { ...process.env, MARO_SKIP_RDP_PROBE: '1' };
 let fakeDir = null, argsFile = null;
 if (linux && !bundledMode) { // a stand-in FreeRDP so the RDP hand-off can be tested without a server
   fakeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'maro-fakerdp-')); argsFile = path.join(fakeDir, 'args.txt');
