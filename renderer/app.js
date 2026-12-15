@@ -189,7 +189,7 @@ function newWorkspace(cfg) {
   wsps.set(id, ws); return ws;
 }
 function activateWs(ws) {
-  activeWs = ws; setTimeout(() => syncRdp(true), 0); if (ws.editor) activeId = null; // the MaroText tab has no terminal
+  activeWs = ws; setTimeout(() => syncRdp(true), 0);
   for (const w of wsps.values()) { const on = w === ws; w.pane.classList.toggle('active', on); w.tab.classList.toggle('active', on); }
   const leaf = tabs.get(ws.focus) || [...ws.leaves][0];
   if (leaf) setFocus(leaf);
@@ -202,7 +202,6 @@ function setFocus(t) {
 }
 const activate = id => { const t = tabs.get(id); if (t) { activateWs(t.ws); setFocus(t); } };
 function refreshTab(ws) {
-  if (ws.editor) return;
   const ls = [...ws.leaves];
   ws.tab.classList.toggle('live', ls.some(l => l.live));
   ws.tab.classList.toggle('dead', ls.length > 0 && !ls.some(l => l.live) && ls.every(l => l.failed));
@@ -464,14 +463,10 @@ function closeLeaf(t, keepWs) {
   refreshTab(ws); if (activeWs === ws) { const n = tabs.get(ws.focus) || [...ws.leaves][0]; setFocus(n); }
 }
 function removeWs(ws) {
-  if (ws.editor && window.MaroText) MaroText.removed();
   ws.tab.remove(); ws.pane.remove(); wsps.delete(ws.id);
   if (activeWs === ws) { activeWs = null; activeId = null; const n = [...wsps.values()].pop(); if (n) activateWs(n); else $('welcome').classList.remove('hidden'); }
 }
-async function closeWs(ws) {
-  if (ws.editor && window.MaroText && !(await MaroText.closeAll())) return; // unsaved files: the user may cancel
-  [...ws.leaves].forEach(l => closeLeaf(l, true)); removeWs(ws);
-}
+function closeWs(ws) { [...ws.leaves].forEach(l => closeLeaf(l, true)); removeWs(ws); }
 const closeTab = id => { const t = tabs.get(id); if (t) closeLeaf(t); };
 
 // ---------- remote monitoring bar ----------
@@ -709,9 +704,9 @@ async function sftpGo(t, dir) {
       if (!e.ctrlKey) files.querySelectorAll('.sel').forEach(x => x.classList.remove('sel'));
       row.classList.toggle('sel'); t.sel = [...files.children].filter(c => c.classList.contains('sel')).map(c => c._rec);
     };
-    row.ondblclick = async () => { if (it.dir) return sftpGo(t, rec.path); if (localStorage.dblEdit !== '0' && !TextCodec.looksBinaryName(it.name)) return MaroText.openRemote(t, rec, it.size); report(await api.sftp.download(t.id, [rec]), 'Downloaded'); };
+    row.ondblclick = async () => { if (it.dir) return sftpGo(t, rec.path); if (!TextCodec.looksBinaryName(it.name)) return editFile(t, rec, it.size); report(await api.sftp.download(t.id, [rec]), 'Downloaded'); }; // images, archives and the like download instead
     row.oncontextmenu = e => { e.preventDefault(); if (!row.classList.contains('sel')) row.click();
-      menu(e, [...(t.sel.some(x => !x.dir) ? [['Edit in MaroText', () => { for (const s of t.sel.filter(x => !x.dir).slice(0, 10)) MaroText.openRemote(t, s, s === rec ? it.size : 0); }]] : []),
+      menu(e, [...(t.sel.some(x => !x.dir) ? [['Edit in MaroText', () => { for (const s of t.sel.filter(x => !x.dir).slice(0, 10)) editFile(t, s, s === rec ? it.size : 0); }]] : []),
         ['Download', async () => report(await api.sftp.download(t.id, t.sel), 'Downloaded')],
         ['Rename', async () => { const n = await ask('New name:', rec.name); if (n) report(await api.sftp.rename(t.id, rec.path, join(t.cwd, n)), 'Renamed', t); }],
         ['Delete', async () => { if (confirm('Delete ' + rec.name + '?')) report(await api.sftp.del(t.id, rec.path, rec.dir), 'Deleted', t); }],
@@ -721,7 +716,9 @@ async function sftpGo(t, dir) {
 }
 
 // ---------- toolbar / shortcuts ----------
-$('btnEdit').onclick = () => MaroText.show();
+$('btnEdit').onclick = () => api.edit.openWindow();
+// MaroText is its own window: ask the main process to open this file in it
+function editFile(t, rec, size) { api.edit.open({ sid: t.id, path: rec.path, name: rec.name, label: t.cfg.name || t.cfg.host || t.cfg.bucket || 'server', size }); }
 $('btnSftp').onclick = () => { const t = tabs.get(activeId); if (t && t.cfg.type === 'ssh' && t.sftpEl) { t.sftpEl.classList.toggle('collapsed'); setTimeout(() => t.fit.fit(), 30); } };
 $('btnSplitCopy').onclick = copySel; $('btnPaste').onclick = pasteClip;
 $('btnMulti').onclick = () => { multiExec = !multiExec; $('btnMulti').classList.toggle('on', multiExec); setStatus(multiExec ? 'MultiExec ON: input goes to all open tabs' : 'MultiExec off'); };
@@ -733,16 +730,16 @@ $('findNext').onclick = () => tabs.get(activeId)?.search?.findNext($('findInput'
 $('findPrev').onclick = () => tabs.get(activeId)?.search?.findPrevious($('findInput').value);
 
 document.addEventListener('keydown', e => {
-  const inEd = !!(e.target.closest && e.target.closest('.mt')), inTerm = inEd || !!(e.target.closest && e.target.closest('.xterm')); // inside a terminal or the editor, plain Ctrl+N/T/W go to that program
+  const inTerm = !!(e.target.closest && e.target.closest('.xterm')); // inside a terminal, plain Ctrl+N/T/W go to the remote program
   if (e.ctrlKey && e.code === 'KeyN' && (e.shiftKey || !inTerm)) { e.preventDefault(); openDlg(null); }
   if (e.ctrlKey && e.code === 'KeyT' && (e.shiftKey || !inTerm)) { e.preventDefault(); $('btnLocal').click(); }
-  if (e.ctrlKey && e.shiftKey && e.code === 'KeyF' && !inEd) { e.preventDefault(); toggleFind(); }
+  if (e.ctrlKey && e.shiftKey && e.code === 'KeyF') { e.preventDefault(); toggleFind(); }
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); quickSplit('h'); }
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyE') { e.preventDefault(); quickSplit('v'); }
   if (e.ctrlKey && e.code === 'KeyW' && (e.shiftKey || !inTerm)) { e.preventDefault(); activeId && closeTab(activeId); }
   if (e.ctrlKey && e.code === 'Tab') { e.preventDefault(); const k = [...wsps.values()]; if (k.length) activateWs(k[(k.indexOf(activeWs) + 1) % k.length]); }
-  if (e.ctrlKey && (e.key === '=' || e.key === '+') && !inEd) { e.preventDefault(); zoom(1); }
-  if (e.ctrlKey && e.key === '-' && !inEd) { e.preventDefault(); zoom(-1); }
+  if (e.ctrlKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoom(1); }
+  if (e.ctrlKey && e.key === '-') { e.preventDefault(); zoom(-1); }
   if (e.key === 'Escape') { $('modal').classList.add('hidden'); $('macroModal').classList.add('hidden'); if (!/^(downloading|installing)$/.test(upd.state)) $('updModal').classList.add('hidden'); $('findbar').classList.add('hidden'); }
 });
 window.addEventListener('resize', () => { for (const t of tabs.values()) try { t.fit?.fit(); } catch {} });
@@ -808,7 +805,6 @@ $('btnSettings').onclick = () => {
     ['A+  Larger terminal font', () => zoom(1)], ['A−  Smaller terminal font', () => zoom(-1)], ['A   Reset font size', () => zoom(14 - fontSize)],
     [right ? '⇤ Move session pane to the left' : '⇥ Move session pane to the right', () => { localStorage.sideRight = right ? '0' : '1'; applySide(); refitAll(); }],
     ['↔ Reset session pane width', () => { localStorage.removeItem('sideW'); applySide(); refitAll(); }],
-    [localStorage.dblEdit === '0' ? '✎ Double-click a file in the file browser: download (click to edit instead)' : '✎ Double-click a file in the file browser: edit in MaroText (click to download instead)', () => { localStorage.dblEdit = localStorage.dblEdit === '0' ? '1' : '0'; }],
     ['Open log folder', () => api.log.openFolder()],
     ['About MaroShell…', openUpd]
   ]);

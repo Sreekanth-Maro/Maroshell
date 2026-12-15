@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.0
+**MaroText opens in its own window, and double-clicking a file always opens it there.**
+- **Double-click a file** in the SFTP / FTP / S3 browser and the editor window opens with that file. The "Double-click a file" setting from 2.5.0 is gone: there is nothing to switch on. Images, archives and other binary-looking files still download on double-click; right-click → **Edit in MaroText** opens any file.
+- **A separate window**, like MobaTextEditor: one MaroText window with a tab per file, so you can keep it beside your terminals. More files you open go into the same window. The **Edit** button in the toolbar opens (or brings forward) the window.
+- **Unsaved files are protected at the window level:** closing the MaroText window, closing MaroShell, or starting an update while a file has unsaved changes asks first (Save / Don't save / Cancel). Cancel keeps everything open.
+- The window title shows the file name, with a dot while it is modified.
+- Everything else from 2.5.0 is unchanged (save back over SFTP / FTP / S3, conflict detection, encodings, line endings, Save As to a server).
+
 ## 2.5.0
 **New: MaroText, a built-in editor for remote and local files.** Click **Edit** in the toolbar, or just double-click a file in the SFTP / FTP / S3 browser.
 - **Edit on the server, save straight back.** Ctrl+S writes the file back over SFTP, FTP or S3. On SFTP the file is written in place, so its owner and permissions stay as they were. If someone changed the file after you opened it, MaroText tells you before overwriting (overwrite, reload, or save as).

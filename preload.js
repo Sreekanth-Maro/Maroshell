@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('api', {
     onData: cb => on('ssh:data', cb), onClosed: cb => on('ssh:closed', cb), onSftpReady: cb => on('sftp:ready', cb)
   },
   edit: {
+    open: it => inv('edit:open', it), openWindow: () => inv('edit:window'), targets: () => inv('edit:targets'),
+    ready: () => ipcRenderer.send('editor:ready'), onOpen: cb => on('editor:open', cb), onCloseRequest: cb => on('editor:close-request', cb), closeReply: ok => ipcRenderer.send('editor:close-reply', !!ok),
     read: (id, p) => inv('edit:read', id, p), write: (id, p, buf, expect) => inv('edit:write', id, p, buf, expect),
     localOpen: () => inv('edit:local-open'), localDrop: paths => inv('edit:local-drop', paths), localRead: p => inv('edit:local-read', p),
     localSave: (p, buf, expect) => inv('edit:local-save', p, buf, expect), localSaveAs: (name, buf) => inv('edit:local-saveas', name, buf)

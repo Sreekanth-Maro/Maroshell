@@ -9,22 +9,37 @@ const get = u => new Promise((res, rej) => http.get(u, r => { let d = ''; r.on('
 let pass = 0, fail = 0; const ok = (n, c, x = '') => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + n + (x ? '  ' + x : '')); };
 const done = code => { try { app.kill(); } catch {} setTimeout(() => process.exit(code), 400); };
 (async () => {
-  let page; for (let i = 0; i < 60 && !page; i++) { try { page = JSON.parse(await get(`http://127.0.0.1:${port}/json`)).find(x => x.type === 'page'); } catch {} if (!page) await sleep(500); }
+  const pages = async () => JSON.parse(await get(`http://127.0.0.1:${port}/json`)).filter(x => x.type === 'page');
+  let page; for (let i = 0; i < 60 && !page; i++) { try { page = (await pages()).find(x => /index\.html/.test(x.url)); } catch {} if (!page) await sleep(500); }
   if (!page) { console.log('FAIL window never appeared'); return done(1); }
-  const ws = new WS(page.webSocketDebuggerUrl); await new Promise(r => ws.on('open', r)); let id = 0; const problems = [];
-  ws.on('message', m => { const d = JSON.parse(m); if (d.method === 'Runtime.exceptionThrown' && !/Canceled/.test((d.params.exceptionDetails.exception || {}).description || '')) problems.push('EXC ' + (d.params.exceptionDetails.exception || {}).description); if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') problems.push('LOG ' + d.params.entry.text + ' ' + (d.params.entry.url || '')); });
-  const send = (method, params) => new Promise(res => { const n = ++id; const h = m => { const d = JSON.parse(m); if (d.id === n) { ws.off('message', h); res(d.result); } }; ws.on('message', h); ws.send(JSON.stringify({ id: n, method, params })); });
-  const ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) console.log('EVAL ERROR:', (r.exceptionDetails.exception || {}).description || r.exceptionDetails.text); return r.result && r.result.value; };
-  const key = async (k, code, vk, mod) => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, modifiers: mod || 0 }); };
-  await send('Runtime.enable'); await send('Log.enable'); await sleep(2500);
+  const problems = [];
+  // one CDP connection per window: M = the main MaroShell window, E = the MaroText window
+  const conn = async pg => {
+    const ws = new WS(pg.webSocketDebuggerUrl); await new Promise(r => ws.on('open', r)); let id = 0;
+    ws.on('message', m => { const d = JSON.parse(m); if (d.method === 'Runtime.exceptionThrown' && !/Canceled/.test((d.params.exceptionDetails.exception || {}).description || '')) problems.push('EXC ' + (d.params.exceptionDetails.exception || {}).description); if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') problems.push('LOG ' + d.params.entry.text + ' ' + (d.params.entry.url || '')); });
+    const send = (method, params) => new Promise(res => { const n = ++id; const to = setTimeout(() => { ws.off('message', h); res({}); }, 10000); const h = m => { const d = JSON.parse(m); if (d.id === n) { clearTimeout(to); ws.off('message', h); res(d.result); } }; ws.on('message', h); try { ws.send(JSON.stringify({ id: n, method, params })); } catch { clearTimeout(to); res({}); } }); // a closed page never answers: give up after 10 s
+    const ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) console.log('EVAL ERROR:', (r.exceptionDetails.exception || {}).description || r.exceptionDetails.text); return r.result && r.result.value; };
+    await send('Runtime.enable'); await send('Log.enable');
+    return { send, ev, key: async (k, code, vk, mod) => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, modifiers: mod || 0 }); } };
+  };
+  const M = await conn(page); await sleep(2500);
+  ok('only the main window exists at start', (await pages()).length === 1);
+  await M.ev('document.getElementById("btnEdit").click()');
+  let epage; for (let i = 0; i < 40 && !epage; i++) { epage = (await pages()).find(x => /editor\.html/.test(x.url)); if (!epage) await sleep(250); }
+  ok('the Edit button opens the MaroText window', !!epage);
+  if (!epage) return done(1);
+  const Ed = await conn(epage); const ev = Ed.ev, send = Ed.send, key = Ed.key;
+  for (let i = 0; i < 60 && !(await ev('!!window.monaco && monaco.editor.getEditors().length === 1')); i++) await sleep(250);
+  await M.ev('document.getElementById("btnEdit").click()'); await sleep(600);
+  ok('pressing Edit again reuses the same window', (await pages()).length === 2);
   const wr = (n, data) => { const p = path.join(work, n); fs.writeFileSync(p, data); return p; };
 
   // ---- open a local UTF-8 file with CRLF line endings
   const f1 = wr('hello.py', 'print("héllo")\r\nx = 1\r\n');
   await ev(`MaroText.openPaths(${JSON.stringify([f1])})`);
   for (let i = 0; i < 40 && !(await ev('!!window.monaco && monaco.editor.getEditors().length > 0 && !!monaco.editor.getEditors()[0].getModel()')); i++) await sleep(500);
-  ok('editor opens and loads Monaco', await ev('!!window.monaco && monaco.editor.getEditors().length === 1'));
-  ok('MaroText tab exists in the tab bar', await ev('[...document.querySelectorAll("#tabs .tab .t")].some(e => e.textContent.startsWith("MaroText"))'));
+  ok('editor loads Monaco', await ev('!!window.monaco && monaco.editor.getEditors().length === 1'));
+  ok('window title shows the file', await ev('document.title') === 'hello.py - MaroText', await ev('document.title'));
   ok('file shows in a file tab', await ev('[...document.querySelectorAll(".mt-tab .mt-tn")].map(e => e.textContent).join()') === 'hello.py');
   ok('language detected from the file name', await ev('monaco.editor.getEditors()[0].getModel().getLanguageId()') === 'python');
   ok('text decoded as UTF-8 and CRLF kept', await ev('JSON.stringify(monaco.editor.getEditors()[0].getModel().getValue())') === JSON.stringify('print("héllo")\n' + 'x = 1\n'.replace(/^/, '')) || (await ev('monaco.editor.getEditors()[0].getModel().getEOL() === "\\r\\n"')));
@@ -35,7 +50,7 @@ const done = code => { try { app.kill(); } catch {} setTimeout(() => process.exi
   await ev('(() => { const e = monaco.editor.getEditors()[0]; e.focus(); e.setPosition({ lineNumber: 3, column: 1 }); return 1; })()');
   await send('Input.insertText', { text: 'y = 2' }); await sleep(300);
   ok('typing marks the file Modified', (await ev('document.querySelector("[data-s=state]").textContent')) === 'Modified' && (await ev('document.querySelector(".mt-tab.mod") !== null')));
-  ok('Modified file shows a dot on the editor tab', (await ev('[...document.querySelectorAll("#tabs .tab .t")].find(e => e.textContent.startsWith("MaroText")).textContent')).includes('●'));
+  ok('Modified file shows a dot in the window title', (await ev('document.title')).startsWith('●'), await ev('document.title'));
   await key('s', 'KeyS', 83, 2); await sleep(1200);
   const disk1 = fs.readFileSync(f1, 'utf8');
   ok('Ctrl+S writes the file, keeping CRLF and UTF-8', disk1 === 'print("héllo")\r\nx = 1\r\ny = 2', JSON.stringify(disk1));
@@ -81,7 +96,6 @@ const done = code => { try { app.kill(); } catch {} setTimeout(() => process.exi
   await ev('document.querySelector(".mt-tab.on .mt-tx").click()'); await sleep(300);
 
   // ---- toolbar, Find, wrap, empty file
-  ok('toolbar Edit button focuses the editor tab', await ev('(() => { document.getElementById("btnEdit").click(); return document.querySelector("#tabs .tab.active .t").textContent.startsWith("MaroText"); })()'));
   await ev('document.querySelector(".mt-bar [data-a=find]").click()'); await sleep(500);
   ok('Find widget opens', await ev('!!document.querySelector(".mt .find-widget.visible")'));
   await ev('document.querySelector(".mt-bar [data-a=wrap]").click()');
@@ -89,16 +103,16 @@ const done = code => { try { app.kill(); } catch {} setTimeout(() => process.exi
   await ev('document.querySelector(".mt-bar [data-a=new]").click()'); await sleep(600);
   ok('New file opens an untitled tab', await ev('document.querySelectorAll(".mt-tab").length') === 2);
   await ev('document.querySelector(".mt-bar [data-a=opts]").click()'); await sleep(200);
-  ok('Options menu lists settings', /Word wrap/.test(await ev('document.getElementById("ctx").textContent')));
+  ok('Options menu lists settings', /Word wrap/.test(await ev('document.getElementById("mtctx").textContent')));
 
   // ---- remote files over SFTP (needs a test server: ED_SSH=host:port:user:password and ED_CONTAINER=<docker container name>)
   if (process.env.ED_SSH) {
     const { execSync } = require('child_process'); const [host, port, user, pw] = process.env.ED_SSH.split(':'), box = process.env.ED_CONTAINER;
     const sh = c => execSync(`docker exec ${box} sh -c ${JSON.stringify(c)}`, { encoding: 'utf8' }).trim();
-    await ev(`connect({ type: 'ssh', name: 'T', host: ${JSON.stringify(host)}, port: ${port}, username: ${JSON.stringify(user)}, password: ${JSON.stringify(pw)}, authType: 'password' })`);
-    let ready = false; for (let i = 0; i < 40 && !ready; i++) { await sleep(500); ready = await ev(`(() => { const t = [...tabs.values()].find(x => x.cfg.name === 'T'); return !!(t && t.cwd && t.cwd !== '.' && t.sftpEl.querySelectorAll('.f').length > 0); })()`); }
+    await M.ev(`connect({ type: 'ssh', name: 'T', host: ${JSON.stringify(host)}, port: ${port}, username: ${JSON.stringify(user)}, password: ${JSON.stringify(pw)}, authType: 'password' })`);
+    let ready = false; for (let i = 0; i < 40 && !ready; i++) { await sleep(500); ready = await M.ev(`(() => { const t = [...tabs.values()].find(x => x.cfg.name === 'T'); return !!(t && t.cwd && t.cwd !== '.' && t.sftpEl.querySelectorAll('.f').length > 0); })()`); }
     ok('SSH session connected and file browser listed', ready);
-    const dbl = name => ev(`(() => { const t = [...tabs.values()].find(x => x.cfg.name === 'T'); const r = [...t.sftpEl.querySelectorAll('.f')].find(x => x.querySelector('.n').textContent === ${JSON.stringify(name)}); if (!r) return false; r.ondblclick(); return true; })()`);
+    const dbl = name => M.ev(`(() => { const t = [...tabs.values()].find(x => x.cfg.name === 'T'); const r = [...t.sftpEl.querySelectorAll('.f')].find(x => x.querySelector('.n').textContent === ${JSON.stringify(name)}); if (!r) return false; r.ondblclick(); return true; })()`);
     ok('file is listed in the browser', await dbl('notes.conf'));
     for (let i = 0; i < 20 && !(await ev('[...document.querySelectorAll(".mt-tab .mt-tn")].some(e => e.textContent === "notes.conf")')); i++) await sleep(500);
     ok('double-click opens the server file in MaroText', await ev('[...document.querySelectorAll(".mt-tab .mt-tn")].some(e => e.textContent === "notes.conf")'));
@@ -123,12 +137,12 @@ const done = code => { try { app.kill(); } catch {} setTimeout(() => process.exi
     await ev('document.querySelector(".mt-bar [data-a=saveas]").click()'); await sleep(600);
     ok('Save As offers the server', (await ev('[...document.querySelectorAll(".mt-picklist div")].map(d => d.textContent).join("|")')).includes('(server)'));
     await ev('[...document.querySelectorAll(".mt-picklist div")].find(d => d.textContent.includes("(server)")).click()'); await sleep(500);
-    await ev('(() => { document.getElementById("aski").value = "/home/tester/new-from-maro.txt"; document.getElementById("askok").click(); return 1; })()'); await sleep(1500);
+    await ev('(() => { document.querySelector(".mt-dlgin").value = "/home/tester/new-from-maro.txt"; document.querySelectorAll(".mt-dlgb button")[0].click(); return 1; })()'); await sleep(1500);
     ok('new file is created on the server', sh('cat /home/tester/new-from-maro.txt') === 'created remotely');
     ok('the tab is renamed after Save As', await ev('document.querySelector(".mt-tab.on .mt-tn").textContent') === 'new-from-maro.txt');
     // connection gone: Save must explain, keep the edits
-    await ev(`(() => { const t = [...tabs.values()].find(x => x.cfg.name === 'T'); closeLeaf(t); return 1; })()`); await sleep(800);
-    await ev('(() => { document.getElementById("btnEdit").click(); monaco.editor.getEditors()[0].focus(); return 1; })()'); await sleep(400);
+    await M.ev(`(() => { const t = [...tabs.values()].find(x => x.cfg.name === 'T'); closeLeaf(t); return 1; })()`); await sleep(800);
+    await ev('monaco.editor.getEditors()[0].focus()'); await sleep(400);
     await send('Input.insertText', { text: 'more' }); await key('s', 'KeyS', 83, 2); await sleep(1200);
     ok('saving after the session closed explains and keeps the edits', await ev('!document.querySelector(".mt-dlg").classList.contains("hidden") && /Could not save/.test(document.querySelector(".mt-dlgt").textContent)') && (await ev('document.querySelector("[data-s=state]").textContent')) === 'Modified');
     await ev('document.querySelectorAll(".mt-dlgb button")[0].click()');
@@ -137,15 +151,15 @@ const done = code => { try { app.kill(); } catch {} setTimeout(() => process.exi
 
   // ---- FTP (ED_FTP_CONTAINER=<docker container running pyftpdlib on 127.0.0.1:2121, user tester/tpass>)
   const openBrowserFile = async (sessName, file) => { // wait for the listing, double-click the file
-    let ready = false; for (let i = 0; i < 40 && !ready; i++) { await sleep(500); ready = await ev(`(() => { const t = [...tabs.values()].find(x => x.cfg.name === ${JSON.stringify(sessName)}); return !!(t && t.live && t.sftpEl.querySelectorAll('.f').length > 0); })()`); }
+    let ready = false; for (let i = 0; i < 40 && !ready; i++) { await sleep(500); ready = await M.ev(`(() => { const t = [...tabs.values()].find(x => x.cfg.name === ${JSON.stringify(sessName)}); return !!(t && t.live && t.sftpEl.querySelectorAll('.f').length > 0); })()`); }
     if (!ready) return false;
-    await ev(`(() => { const t = [...tabs.values()].find(x => x.cfg.name === ${JSON.stringify(sessName)}); [...t.sftpEl.querySelectorAll('.f')].find(x => x.querySelector('.n').textContent === ${JSON.stringify(file)}).ondblclick(); return 1; })()`);
+    await M.ev(`(() => { const t = [...tabs.values()].find(x => x.cfg.name === ${JSON.stringify(sessName)}); [...t.sftpEl.querySelectorAll('.f')].find(x => x.querySelector('.n').textContent === ${JSON.stringify(file)}).ondblclick(); return 1; })()`);
     for (let i = 0; i < 20 && !(await ev(`[...document.querySelectorAll(".mt-tab .mt-tn")].some(e => e.textContent === ${JSON.stringify(file)})`)); i++) await sleep(500);
     return await ev(`[...document.querySelectorAll(".mt-tab .mt-tn")].some(e => e.textContent === ${JSON.stringify(file)})`);
   };
   if (process.env.ED_FTP_CONTAINER) {
     const { execSync } = require('child_process'); const box = process.env.ED_FTP_CONTAINER; const sh = c => execSync(`docker exec ${box} sh -c ${JSON.stringify(c)}`, { encoding: 'utf8' }).trim();
-    await ev(`connect({ type: 'ftp', name: 'F', host: '127.0.0.1', port: 2121, username: 'tester', password: 'tpass' })`);
+    await M.ev(`connect({ type: 'ftp', name: 'F', host: '127.0.0.1', port: 2121, username: 'tester', password: 'tpass' })`);
     ok('FTP: double-click opens the file in MaroText', await openBrowserFile('F', 'readme.txt'));
     ok('FTP: server text is shown', (await ev('monaco.editor.getEditors()[0].getModel().getValue()')).startsWith('ftp file one'));
     await ev('(() => { const e = monaco.editor.getEditors()[0]; e.focus(); e.setPosition({ lineNumber: 1, column: 1 }); return 1; })()'); await send('Input.insertText', { text: 'EDITED ' });
@@ -160,7 +174,7 @@ const done = code => { try { app.kill(); } catch {} setTimeout(() => process.exi
   if (process.env.ED_S3) {
     const S = require(path.join(process.cwd(), 'node_modules', '@aws-sdk', 'client-s3')); const cl = new S.S3Client({ region: 'us-east-1', endpoint: 'http://127.0.0.1:5000', forcePathStyle: true, credentials: { accessKeyId: 'test', secretAccessKey: 'test' } });
     const body = async () => (await (await cl.send(new S.GetObjectCommand({ Bucket: 'demo', Key: 'config.yaml' }))).Body.transformToString());
-    await ev(`connect({ type: 's3', name: 'S', endpoint: 'http://127.0.0.1:5000', region: 'us-east-1', bucket: 'demo', username: 'test', password: 'test' })`);
+    await M.ev(`connect({ type: 's3', name: 'S', endpoint: 'http://127.0.0.1:5000', region: 'us-east-1', bucket: 'demo', username: 'test', password: 'test' })`);
     ok('S3: double-click opens the object in MaroText', await openBrowserFile('S', 'config.yaml'));
     ok('S3: object text shown, language mode YAML', (await ev('monaco.editor.getEditors()[0].getModel().getValue()')).startsWith('name: demo') && (await ev('monaco.editor.getEditors()[0].getModel().getLanguageId()')) === 'yaml');
     await ev('(() => { const e = monaco.editor.getEditors()[0]; e.focus(); e.setPosition({ lineNumber: 1, column: 1 }); return 1; })()'); await send('Input.insertText', { text: '# edited\n' });

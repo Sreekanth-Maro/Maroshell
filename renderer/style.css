@@ -137,33 +137,3 @@ body.dragging{user-select:none;cursor:col-resize}
 #secWarn{margin:4px 0 6px;padding:6px 10px;border:1px solid #6b4a00;background:#1d1500;color:#ffd166;border-radius:6px;font-size:12px;line-height:1.4}
 body.linux #toolbar #updPill{flex-direction:row;min-width:0;margin:0 8px 0 0;padding:3px 12px;background:linear-gradient(90deg,#00e5ff,#7a4dff);color:#000;border:0;border-radius:11px;font-size:11px;font-weight:700}
 body.linux #toolbar #updPill.hidden{display:none}
-
-/* ---------- MaroText editor ---------- */
-.mt{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--p1);position:relative}
-.mt.drop{outline:2px dashed var(--a1);outline-offset:-4px}
-.mt-bar{display:flex;align-items:center;gap:2px;padding:4px 8px;background:linear-gradient(#07080d,#000);border-bottom:1px solid var(--line);flex-wrap:wrap}
-.mt-bar button,.mt-empty-btns button,.mt-dlgb button{background:none;border:1px solid transparent;color:#9aa4b8;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px}
-.mt-bar button:hover,.mt-empty-btns button:hover{background:var(--p3);border-color:#252c40;color:#fff}
-.mt-sep{width:1px;height:20px;background:var(--line);margin:0 6px}.mt-grow{flex:1}
-.mt-tabs{display:flex;background:#000;overflow-x:auto;min-height:30px;border-bottom:1px solid var(--line)}
-.mt-tab{padding:5px 12px;border-right:1px solid #0b0d14;cursor:pointer;display:flex;gap:8px;align-items:center;white-space:nowrap;background:var(--p1);color:var(--dim);font-size:12px}
-.mt-tab:hover{color:#fff}.mt-tab.on{background:#05060a;color:#fff;box-shadow:inset 0 -2px 0 var(--a1)}.mt-tab.mod .mt-tn{color:#ffd166}
-.mt-tx{color:#4a5368}.mt-tx:hover{color:var(--bad)}
-.mt-body{flex:1;position:relative;min-height:0;background:#05060a}
-.mt-ed{position:absolute;inset:0}
-.mt-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--dim);text-align:center;padding:30px;line-height:1.6}
-.mt-big{font-size:34px;font-weight:700;background:linear-gradient(90deg,var(--a1),var(--a2));-webkit-background-clip:text;background-clip:text;color:transparent}
-.mt-empty-btns{display:flex;gap:10px}.mt-empty-btns button{border-color:#252c40;padding:8px 16px;font-size:13px}
-.mt-msg{position:absolute;left:0;right:0;top:0;padding:10px 14px;background:#2a1018;color:#ffb3c0}
-.mt-status{display:flex;align-items:center;gap:0;background:#07090f;border-top:1px solid var(--line);color:#8d97ab;font-size:12px;min-height:24px;overflow:hidden}
-.mt-src{padding:0 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.mt-status .si{padding:3px 10px;cursor:pointer;white-space:nowrap;border-left:1px solid var(--line)}.mt-status .si:hover{background:var(--p3);color:#fff}
-.mt-state.mod{color:#ffd166}
-.mt-ic{color:var(--a1);font-size:13px}
-.mt-dlg,.mt-pick{position:absolute;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;z-index:20}
-.mt-dlgbox,.mt-pickbox{background:var(--p2);border:1px solid #252c40;border-radius:10px;padding:18px;min-width:380px;max-width:560px;box-shadow:0 12px 40px #000}
-.mt-dlgt,.mt-pickt{font-weight:700;color:#fff;margin-bottom:8px;font-size:14px}.mt-dlgm{white-space:pre-wrap;color:#b6bfd1;line-height:1.5}
-.mt-dlgb{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}.mt-dlgb button{border-color:#252c40;padding:6px 14px}.mt-dlgb button.primary{background:linear-gradient(90deg,#00b7cc,#6d3df0);color:#fff;border-color:transparent}
-.mt-pickbox{width:420px}.mt-pickbox input{width:100%;background:#000;border:1px solid #1d2335;color:#dfe6f5;padding:8px 10px;border-radius:6px;outline:none}
-.mt-picklist{max-height:320px;overflow:auto;margin-top:8px}.mt-picklist div{padding:6px 10px;cursor:pointer;border-radius:4px}.mt-picklist div:hover,.mt-picklist div.on{background:#0d2a45;color:#fff}
-.mt .monaco-editor .monaco-hover,.mt .monaco-editor .suggest-widget{z-index:30}

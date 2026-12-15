@@ -49,8 +49,8 @@ function createWindow() {
   // Never let remote-controlled content (e.g. a link printed by a server) open a window that inherits the preload bridge.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', e => e.preventDefault());
-  // MaroText sets a beforeunload guard while a file has unsaved changes; ask before the window closes
-  win.webContents.on('will-prevent-unload', e => { if (dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Close and discard changes', 'Keep editing'], defaultId: 1, cancelId: 1, title: 'Unsaved changes', message: 'MaroText has files with unsaved changes.', detail: 'If you close now, those changes are lost.' }) === 0) e.preventDefault(); });
+  // closing the main window first gives MaroText a chance to ask about unsaved files
+  win.on('close', e => { if (!quitting && edWin && !edWin.isDestroyed() && !mainClosing) { e.preventDefault(); mainClosing = true; closeEditor().then(ok => { mainClosing = false; if (ok && win && !win.isDestroyed()) win.close(); }); } });
   for (const e of ['move', 'resize', 'maximize', 'unmaximize', 'minimize', 'restore', 'show', 'hide']) win.on(e, () => rdpApplyAll());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
@@ -207,6 +207,7 @@ function cleanOldInstallers() {
   try { const t = app.getPath('temp'); for (const f of fs.readdirSync(t)) if (/^MaroShell-Setup-[\d.]+(-[\w.]+)?\.exe$/.test(f)) try { fs.unlinkSync(path.join(t, f)); } catch {} } catch {}
 }
 ipcMain.handle('update:install', async () => {
+  if (!(await closeEditor())) return { ok: false, error: 'Save or close the files open in MaroText first, then update again.' };
   const u = pendingUpdate;
   if (!u || !u.exe || !u.sums || !u.exe.startsWith(UPDATE_PREFIX) || !u.sums.startsWith(UPDATE_PREFIX)) return { ok: false, error: 'no update is available' };
   if (!app.isPackaged) return { ok: false, error: 'one-click update works in the installed app only' };
@@ -477,7 +478,7 @@ function connectSsh(tabId, cfg, resolve) {
   const entry = { kind: 'ssh', client, stream: null, sftp: null, servers: [], jumps: [], live: false, exited: false, userClosed: false,
     write: b => entry.stream && entry.stream.write(b), resize: (c, r) => entry.stream && entry.stream.setWindow(r, c, 0, 0),
     close: () => { entry.userClosed = true; stopMonitor(entry); stopCwd(entry); entry.servers.forEach(s => s.close()); try { client.end(); } catch {} setTimeout(() => { try { client.destroy(); } catch {} entry.jumps.forEach(j => { try { j.end(); } catch {} }); }, 1500); } };
-  conns.set(tabId, entry);
+  entry.label = cfg.name || cfg.host; conns.set(tabId, entry);
   let done = false, hostMismatch = false, khBroken = false;
   const fail = msg => { if (!done) { done = true; if (conns.get(tabId) === entry) conns.delete(tabId); try { client.end(); } catch {} entry.jumps.forEach(j => { try { j.end(); } catch {} }); resolve({ ok: false, error: msg }); } };
 
@@ -898,6 +899,54 @@ function s3Files(s3, fixedBucket) {
   };
 }
 
+// ---------- MaroText: its own window (one window, one tab per file) ----------
+let edWin = null, edReady = false, edQueue = [], edForce = false, edPending = null, quitting = false, mainClosing = false;
+app.on('before-quit', () => { quitting = true; });
+function openEditor(item) {
+  if (edWin && !edWin.isDestroyed()) {
+    if (edWin.isMinimized()) edWin.restore(); edWin.show(); edWin.focus();
+    if (item) { if (edReady) edWin.webContents.send('editor:open', item); else edQueue.push(item); }
+    return;
+  }
+  edReady = false; edQueue = item ? [item] : [];
+  const w = edWin = new BrowserWindow({
+    width: 1100, height: 760, minWidth: 640, minHeight: 420, backgroundColor: '#05060a', title: 'MaroText',
+    icon: path.join(__dirname, 'build', 'icon.png'),
+    ...(IS_WIN ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#000000', symbolColor: '#9aa4b2', height: 36 } } : {}),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
+  });
+  w.setMenuBarVisibility(false);
+  w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  w.webContents.on('will-navigate', e => e.preventDefault());
+  w.on('page-title-updated', e => e.preventDefault()); // the page sets its own title; keep MaroText's
+  w.on('close', e => { if (edForce || quitting) return; e.preventDefault(); w.webContents.send('editor:close-request'); }); // the page asks about unsaved files, then answers
+  w.on('closed', () => { if (edWin === w) { edWin = null; edReady = false; edQueue = []; edForce = false; } if (edPending) { const r = edPending; edPending = null; r(true); } });
+  w.loadFile(path.join(__dirname, 'renderer', 'editor.html'));
+}
+// Resolves true when MaroText is gone (or was never open); false when the user chose to keep editing.
+function closeEditor() {
+  return new Promise(res => {
+    if (!edWin || edWin.isDestroyed()) return res(true);
+    if (edPending) return res(false);
+    edPending = res; if (edWin.isMinimized()) edWin.restore(); edWin.focus(); edWin.webContents.send('editor:close-request');
+  });
+}
+ipcMain.on('editor:ready', e => { if (!edWin || e.sender !== edWin.webContents) return; edReady = true; const q = edQueue; edQueue = []; for (const it of q) edWin.webContents.send('editor:open', it); });
+ipcMain.on('editor:close-reply', (e, ok) => {
+  if (!edWin || edWin.isDestroyed() || e.sender !== edWin.webContents) return;
+  if (ok) { edForce = true; edWin.close(); } else if (edPending) { const r = edPending; edPending = null; r(false); }
+});
+ipcMain.handle('edit:open', (_e, it) => { // from the main window: { sid, path, name, label, size }
+  if (!it || typeof it.sid !== 'string' || typeof it.path !== 'string') return { ok: false, error: 'bad request' };
+  openEditor({ sid: it.sid, path: it.path, name: String(it.name || path.posix.basename(it.path)), label: String(it.label || ''), size: Number(it.size) || 0 }); return { ok: true };
+});
+ipcMain.handle('edit:window', () => { openEditor(null); return { ok: true }; });
+ipcMain.handle('edit:targets', wrap(async () => { // connected file browsers the editor can save into
+  const out = [];
+  for (const [id, c] of conns) if (c.files) { let dir = '/'; try { dir = (await c.files.list('.')).path || '/'; } catch {} out.push({ id, label: c.label || id, dir }); }
+  return out;
+}));
+
 // ---------- MaroText editor: remote files through the session's file browser, local files through dialogs ----------
 ipcMain.handle('edit:read', wrap((id, f) => filesOf(id).read(String(f))));
 ipcMain.handle('edit:write', wrap((id, f, buf, expect) => filesOf(id).write(String(f), buf, expect)));
@@ -916,8 +965,9 @@ function writeLocal(file, buf) { // temp file + rename, so a crash or full disk 
   catch { try { fs.unlinkSync(tmp); } catch {} fs.writeFileSync(target, Buffer.from(buf)); }
   return Math.floor(fs.statSync(target).mtimeMs);
 }
-ipcMain.handle('edit:local-open', wrap(async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Open file in MaroText', properties: ['openFile', 'multiSelections'] });
+const wrapW = fn => async (e, ...a) => { try { return { ok: true, data: await fn(BrowserWindow.fromWebContents(e.sender) || win, ...a) }; } catch (err) { return { ok: false, error: err.message, code: err.code }; } };
+ipcMain.handle('edit:local-open', wrapW(async w => {
+  const r = await dialog.showOpenDialog(w, { title: 'Open file in MaroText', properties: ['openFile', 'multiSelections'] });
   return r.canceled ? [] : r.filePaths.map(f => readLocal(approve(f)));
 }));
 ipcMain.handle('edit:local-drop', wrap(paths => (Array.isArray(paths) ? paths : []).filter(f => f && fs.existsSync(f) && fs.statSync(f).isFile()).slice(0, 20).map(f => readLocal(approve(f)))));
@@ -927,8 +977,8 @@ ipcMain.handle('edit:local-save', wrap((f, buf, expect) => {
   if (expect != null && fs.existsSync(f) && Math.floor(fs.statSync(f).mtimeMs) !== expect) throw changedErr();
   return { mtime: writeLocal(f, buf) };
 }));
-ipcMain.handle('edit:local-saveas', wrap(async (name, buf) => {
-  const r = await dialog.showSaveDialog(win, { title: 'Save file as', defaultPath: path.join(app.getPath('documents'), safeLocalName(name)) });
+ipcMain.handle('edit:local-saveas', wrapW(async (w, name, buf) => {
+  const r = await dialog.showSaveDialog(w, { title: 'Save file as', defaultPath: path.join(app.getPath('documents'), safeLocalName(name)) });
   if (r.canceled || !r.filePath) return { canceled: true };
   approve(r.filePath); return { path: r.filePath, name: path.basename(r.filePath), mtime: writeLocal(r.filePath, buf) };
 }));
@@ -961,7 +1011,7 @@ async function connectFtp(tabId, cfg, resolve) {
   try {
     await client.access({ host: cfg.host, port: Number(cfg.port) || 21, user: cfg.username || 'anonymous', password: cfg.password || 'anonymous@', secure: cfg.ftps ? true : false });
   } catch (e) { client.close(); return resolve({ ok: false, error: e.message }); }
-  conns.set(tabId, { kind: 'ftp', write() {}, resize() {}, close: () => client.close(), files: ftpFiles(client) });
+  conns.set(tabId, { kind: 'ftp', label: cfg.name || cfg.host, write() {}, resize() {}, close: () => client.close(), files: ftpFiles(client) });
   client.ftp.socket.on('close', () => { if (conns.delete(tabId)) send('ssh:closed', tabId); });
   resolve({ ok: true });
 }
@@ -974,7 +1024,7 @@ async function connectS3(tabId, cfg, resolve) {
       credentials: cfg.username ? { accessKeyId: cfg.username, secretAccessKey: cfg.password || '' } : undefined });
     const files = s3Files(s3, (cfg.bucket || '').trim());
     await files.list('/'); // verifies credentials / bucket access
-    conns.set(tabId, { kind: 's3', write() {}, resize() {}, close: () => { conns.delete(tabId); s3.destroy(); }, files });
+    conns.set(tabId, { kind: 's3', label: cfg.name || cfg.bucket || 'S3', write() {}, resize() {}, close: () => { conns.delete(tabId); s3.destroy(); }, files });
     resolve({ ok: true });
   } catch (e) { resolve({ ok: false, error: e.message }); }
 }
