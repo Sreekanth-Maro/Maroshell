@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ws://127.0.0.1:*; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ws://127.0.0.1:*; script-src 'self'; worker-src 'self'; font-src 'self'">
 <title>MaroShell</title>
 <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css">
 <link rel="stylesheet" href="style.css">
@@ -16,6 +16,7 @@
   <button id="btnSplit" class="dd" title="Split the terminal: right (Ctrl+Shift+D) or down (Ctrl+Shift+E)"><span class="ic">◫</span>Split</button>
   <button id="btnMacros" class="dd" title="Macros: record / play"><span class="ic">⏺</span>Macros</button>
   <button id="btnSftp" title="Toggle SFTP browser"><span class="ic">📁</span>SFTP</button>
+  <button id="btnEdit" title="MaroText: built-in editor for local and remote files"><span class="ic">✎</span>Edit</button>
   <span class="sep"></span>
   <div class="grp" title="Clipboard and screen">
     <button id="btnSplitCopy" title="Copy (Ctrl+Shift+C)"><span class="ic">⧉</span>Copy</button>
@@ -95,6 +96,8 @@
 <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
 <script src="../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
 <script src="../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
+<script src="textcodec.js"></script>
 <script src="app.js"></script>
+<script src="editor.js"></script>
 </body>
 </html>

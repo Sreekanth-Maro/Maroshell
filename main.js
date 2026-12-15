@@ -49,6 +49,8 @@ function createWindow() {
   // Never let remote-controlled content (e.g. a link printed by a server) open a window that inherits the preload bridge.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', e => e.preventDefault());
+  // MaroText sets a beforeunload guard while a file has unsaved changes; ask before the window closes
+  win.webContents.on('will-prevent-unload', e => { if (dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Close and discard changes', 'Keep editing'], defaultId: 1, cancelId: 1, title: 'Unsaved changes', message: 'MaroText has files with unsaved changes.', detail: 'If you close now, those changes are lost.' }) === 0) e.preventDefault(); });
   for (const e of ['move', 'resize', 'maximize', 'unmaximize', 'minimize', 'restore', 'show', 'hide']) win.on(e, () => rdpApplyAll());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
@@ -744,7 +746,11 @@ ipcMain.on('ssh:close', (_e, id) => { const c = conns.get(id); if (c) { c.close(
 
 // ---------- file browsers: one interface for SFTP / FTP / S3 ----------
 const filesOf = id => { const c = conns.get(id); if (!c || !c.files) throw new Error('File browser not ready'); return c.files; };
-const wrap = fn => async (_e, ...a) => { try { return { ok: true, data: await fn(...a) }; } catch (e) { return { ok: false, error: e.message }; } };
+const wrap = fn => async (_e, ...a) => { try { return { ok: true, data: await fn(...a) }; } catch (e) { return { ok: false, error: e.message, code: e.code }; } };
+// MaroText: the largest file the editor opens, and the error raised when a file changed behind the editor's back
+const MAX_EDIT = 100 * 1024 * 1024;
+const changedErr = () => Object.assign(new Error('The file was changed by someone else after you opened it.'), { code: 'CHANGED' });
+const tooBig = () => new Error('This file is larger than 100 MB, which is too big to edit here. Download it instead.');
 const p = (o, m, ...a) => new Promise((res, rej) => o[m](...a, (e, r) => e ? rej(e) : res(r)));
 const safeName = n => { n = String(n == null ? '' : n); if (!n || n === '.' || n === '..' || /[\\/:\0]/.test(n)) throw new Error('Refusing unsafe remote file name: ' + n); return n; };
 const inside = (root, p) => { const r = path.resolve(root), q = path.resolve(p); if (q !== r && !q.startsWith(r + path.sep)) throw new Error('Refusing to write outside the chosen folder'); return p; };
@@ -775,6 +781,17 @@ function sftpFiles(sftp) {
       const dirs = await Promise.all(list.map(i => isDirEntry(real, i)));
       return { path: real, items: sortItems(list.map((i, n) => ({ name: i.filename, dir: dirs[n], size: i.attrs.size, mtime: i.attrs.mtime * 1000 }))) };
     },
+    async read(f) {
+      const st = await p(sftp, 'stat', f); if (st.size > MAX_EDIT) throw tooBig();
+      return { data: await p(sftp, 'readFile', f), size: st.size, mtime: st.mtime * 1000 };
+    },
+    async write(f, buf, expect) { // written in place, so owner, permissions and links of the file stay as they were
+      let cur = null; try { cur = await p(sftp, 'stat', f); } catch {}
+      if (expect != null && cur && cur.mtime * 1000 !== expect) throw changedErr();
+      await p(sftp, 'writeFile', f, Buffer.from(buf), cur ? {} : { mode: 0o644 });
+      const st = await p(sftp, 'stat', f); if (st.size !== buf.length) throw new Error(`The server stored ${st.size} bytes instead of ${buf.length}. Save again before closing the file.`);
+      return { mtime: st.mtime * 1000 };
+    },
     mkdir: d => p(sftp, 'mkdir', d), rename: (a, b) => p(sftp, 'rename', a, b), del: rm,
     async download(items, localDir) { for (const it of items) await down(it.path, inside(localDir, path.join(localDir, safeName(it.name))), it.dir); },
     async upload(remoteDir, locals) { for (const l of locals) await up(l, posix(remoteDir, path.basename(l))); }
@@ -789,6 +806,18 @@ function ftpFiles(client) {
       const cwd = !dir || dir === '.' ? await client.pwd() : dir;
       const list = await client.list(cwd);
       return { path: cwd, items: sortItems(list.filter(i => i.name !== '.' && i.name !== '..').map(i => ({ name: i.name, dir: i.isDirectory, size: i.size, mtime: i.modifiedAt ? +i.modifiedAt : 0 }))) };
+    }),
+    read: f => q(async () => {
+      let size = null; try { size = await client.size(f); } catch {} if (size > MAX_EDIT) throw tooBig();
+      const chunks = []; await client.downloadTo(new (require('stream').Writable)({ write(c, _e, cb) { chunks.push(c); cb(); } }), f);
+      let mtime = null; try { mtime = +(await client.lastMod(f)); } catch {}
+      const data = Buffer.concat(chunks); return { data, size: data.length, mtime };
+    }),
+    write: (f, buf, expect) => q(async () => {
+      if (expect != null) { let m = null; try { m = +(await client.lastMod(f)); } catch {} if (m != null && m !== expect) throw changedErr(); }
+      await client.uploadFrom(require('stream').Readable.from([Buffer.from(buf)]), f);
+      let mtime = null; try { mtime = +(await client.lastMod(f)); } catch {}
+      return { mtime };
     }),
     mkdir: d => q(() => client.send('MKD ' + d)),
     rename: (a, b) => q(() => client.rename(a, b)),
@@ -824,6 +853,17 @@ function s3Files(s3, fixedBucket) {
       return { path: pth, items: sortItems([...dirs.map(d => ({ name: d.slice(prefix.length).replace(/\/$/, ''), dir: true, size: 0, mtime: 0 })),
         ...files.filter(o => o.Key !== prefix).map(o => ({ name: o.Key.slice(prefix.length), dir: false, size: o.Size, mtime: +o.LastModified || 0 }))]) };
     },
+    async read(f) {
+      const { bucket, key } = split(f); if (!key) throw new Error('Choose a file, not a bucket');
+      const r = await s3.send(new S.GetObjectCommand({ Bucket: bucket, Key: key })); if (r.ContentLength > MAX_EDIT) throw tooBig();
+      const data = Buffer.from(await r.Body.transformToByteArray()); return { data, size: data.length, mtime: +r.LastModified || null };
+    },
+    async write(f, buf, expect) {
+      const { bucket, key } = split(f); if (!key) throw new Error('Choose a file name inside the bucket');
+      if (expect != null) { const h = await s3.send(new S.HeadObjectCommand({ Bucket: bucket, Key: key })).catch(() => null); if (h && +h.LastModified !== expect) throw changedErr(); }
+      await s3.send(new S.PutObjectCommand({ Bucket: bucket, Key: key, Body: Buffer.from(buf) }));
+      const h = await s3.send(new S.HeadObjectCommand({ Bucket: bucket, Key: key })).catch(() => null); return { mtime: h ? +h.LastModified : null };
+    },
     async mkdir(d) { const { bucket, key } = split(d); if (!bucket) throw new Error('Invalid path'); if (!key) await s3.send(new S.CreateBucketCommand({ Bucket: bucket })); else await s3.send(new S.PutObjectCommand({ Bucket: bucket, Key: pre(key), Body: '' })); },
     async rename(a, b) {
       const A = split(a), B = split(b); if (!A.key || !B.key) throw new Error('Buckets cannot be renamed');
@@ -857,6 +897,42 @@ function s3Files(s3, fixedBucket) {
     }
   };
 }
+
+// ---------- MaroText editor: remote files through the session's file browser, local files through dialogs ----------
+ipcMain.handle('edit:read', wrap((id, f) => filesOf(id).read(String(f))));
+ipcMain.handle('edit:write', wrap((id, f, buf, expect) => filesOf(id).write(String(f), buf, expect)));
+const approvedLocal = new Set(); // local files the user picked in a dialog or dropped on the editor: the only ones the renderer may read or write
+const approve = f => { approvedLocal.add(path.resolve(String(f))); return f; };
+const needApproved = f => { const r = path.resolve(String(f)); if (!approvedLocal.has(r)) throw new Error('That file was not chosen by you in this session.'); return r; };
+const readLocal = f => {
+  const st = fs.statSync(f); if (!st.isFile()) throw new Error(path.basename(f) + ' is not a regular file'); if (st.size > MAX_EDIT) throw tooBig();
+  return { path: f, name: path.basename(f), data: fs.readFileSync(f), size: st.size, mtime: Math.floor(st.mtimeMs) };
+};
+function writeLocal(file, buf) { // temp file + rename, so a crash or full disk never leaves a half-written file; falls back to writing in place
+  let target = file; try { target = fs.realpathSync(file); } catch {}
+  let mode; try { mode = fs.statSync(target).mode & 0o7777; } catch {}
+  const tmp = path.join(path.dirname(target), '.' + path.basename(target) + '.maro-' + process.pid + '.tmp');
+  try { fs.writeFileSync(tmp, Buffer.from(buf), mode != null ? { mode } : undefined); fs.renameSync(tmp, target); }
+  catch { try { fs.unlinkSync(tmp); } catch {} fs.writeFileSync(target, Buffer.from(buf)); }
+  return Math.floor(fs.statSync(target).mtimeMs);
+}
+ipcMain.handle('edit:local-open', wrap(async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Open file in MaroText', properties: ['openFile', 'multiSelections'] });
+  return r.canceled ? [] : r.filePaths.map(f => readLocal(approve(f)));
+}));
+ipcMain.handle('edit:local-drop', wrap(paths => (Array.isArray(paths) ? paths : []).filter(f => f && fs.existsSync(f) && fs.statSync(f).isFile()).slice(0, 20).map(f => readLocal(approve(f)))));
+ipcMain.handle('edit:local-read', wrap(f => readLocal(needApproved(f))));
+ipcMain.handle('edit:local-save', wrap((f, buf, expect) => {
+  f = needApproved(f);
+  if (expect != null && fs.existsSync(f) && Math.floor(fs.statSync(f).mtimeMs) !== expect) throw changedErr();
+  return { mtime: writeLocal(f, buf) };
+}));
+ipcMain.handle('edit:local-saveas', wrap(async (name, buf) => {
+  const r = await dialog.showSaveDialog(win, { title: 'Save file as', defaultPath: path.join(app.getPath('documents'), safeLocalName(name)) });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  approve(r.filePath); return { path: r.filePath, name: path.basename(r.filePath), mtime: writeLocal(r.filePath, buf) };
+}));
+const safeLocalName = n => String(n || 'untitled.txt').replace(/[\\/:*?"<>|\0]/g, '_').slice(0, 120) || 'untitled.txt';
 
 ipcMain.handle('sftp:list', wrap((id, dir) => filesOf(id).list(dir)));
 ipcMain.handle('sftp:mkdir', wrap((id, d) => filesOf(id).mkdir(d)));

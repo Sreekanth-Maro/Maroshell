@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5.0
+**New: MaroText, a built-in editor for remote and local files.** Click **Edit** in the toolbar, or just double-click a file in the SFTP / FTP / S3 browser.
+- **Edit on the server, save straight back.** Ctrl+S writes the file back over SFTP, FTP or S3. On SFTP the file is written in place, so its owner and permissions stay as they were. If someone changed the file after you opened it, MaroText tells you before overwriting (overwrite, reload, or save as).
+- **A real editor:** Monaco, the engine behind VS Code. File tabs, syntax highlighting for 80+ languages (config files like `sshd_config`, `nginx.conf`, `.service`, `.bashrc`, Dockerfiles are recognised by name), find and replace, go to line, multi-cursor, code folding, minimap, word wrap, show whitespace, command palette (F1), dark and light theme, text zoom.
+- **Encodings and line endings:** detected on open (UTF-8, UTF-8 with BOM, UTF-16, Windows-1252, Latin-1) and shown in the status bar, where you can reopen with another encoding, save in another one, and switch LF / CRLF. Files that are not valid UTF-8 are saved back byte for byte; you are warned before characters that the chosen encoding cannot hold are turned into `?`.
+- **Safe by default:** modified files show a dot and ask before closing (also when you close the window), undo back to the saved text shows "Saved" again, binary-looking files and files over 5 MB ask first (over 100 MB are refused), local files are written through a temp file and renamed.
+- **Save As** to this computer or to any connected server, **Reload**, **Save all**, optional trim trailing spaces / final newline. Local files open from **Open** or by dragging them onto the editor.
+- Double-click a file: Settings can switch it back to "download" (binary-looking files such as images and archives still download).
+- Tested against real SFTP, FTP and S3 servers, on Windows and Linux (the editor test now runs in the pipeline). The installer grows by about 2.5 MB.
+
 ## 2.4.4
 **Linux: fixes the app not opening (invisible window) on Wayland desktops without GPU acceleration.** 2.4.3 forced MaroShell to run through XWayland, and on such machines (for example a virtual machine) the window never drew.
 - MaroShell no longer forces XWayland. It starts the same way as 2.4.2 did.
