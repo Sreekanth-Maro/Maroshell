@@ -2,10 +2,13 @@ name: Build & release
 # One pipeline: push to main -> build Windows + Linux in parallel -> if package.json's version has no release yet,
 # create tag v<version> and ONE GitHub Release with every installer plus a single SHA256SUMS.txt.
 # If either platform fails to build or fails its smoke test, nothing is released. To ship: bump "version", push.
+# Docs-only pushes (README, CHANGELOG, other .md, LICENSE) do not build or release.
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'LICENSE']
   pull_request:
+    paths-ignore: ['**.md', 'LICENSE']
 permissions:
   contents: write   # needed to create the tag and release
 jobs:
