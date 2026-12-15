@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.1
+**Linux: fixes RDP failing with `GLIBC_2.43 not found`.** 2.4.0 bundled a system library (`libmvec`) built on a newer Linux than most desktops use, so FreeRDP could not start.
+- The bundle now leaves all glibc libraries to the system, and the Linux build is pinned to Ubuntu 24.04.
+- The build now fails if anything shipped needs a newer glibc than 2.39, so this cannot slip through again.
+- Linux downloads need glibc 2.39 or newer (Ubuntu 24.04+, Debian 13+, Fedora 40+). Older systems can still use RDP by installing FreeRDP 3 themselves.
+
 ## 2.4.0
 **Linux: RDP works out of the box.** The AppImage and the `.deb` now include their own FreeRDP (version 3.33), so there is nothing to install.
 - MaroShell uses the bundled FreeRDP first and falls back to one installed on the system. The "Install FreeRDP now" prompt only appears if the bundled copy is somehow missing.
