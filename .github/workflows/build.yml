@@ -44,7 +44,7 @@ jobs:
       - run: npm run dist:linux
       - name: Smoke test (unpacked app under a virtual display)
         run: xvfb-run -a node tools/smoke.js dist/linux-unpacked/maroshell --no-sandbox --disable-gpu
-      - name: MaroText editor test (real window: open, edit, Ctrl+S, conflicts, encodings)
+      - name: MaroText editor test (real window - open, edit, Ctrl+S, conflicts, encodings)
         run: xvfb-run -a node tools/editor-test.js dist/linux-unpacked/maroshell --no-sandbox --disable-gpu
       - name: Smoke test (the FreeRDP that ships inside the app)
         run: SMOKE_BUNDLED=1 xvfb-run -a node tools/smoke.js dist/linux-unpacked/maroshell --no-sandbox --disable-gpu
