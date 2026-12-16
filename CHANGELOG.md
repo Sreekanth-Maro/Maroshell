@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.4
+**The remote-monitoring bar moved from the tab row into the bottom status bar, on one line.**
+
+- The stats of an SSH or RDP host (host name, CPU, RAM, network, uptime, user, disks) now sit in the status bar at the bottom of the window, between the status text and the version number. Nothing takes a row of its own any more, so the session fills everything from the tab row down to the status bar. This replaces the 2.6.3 placement in the tab row.
+- The bar never wraps: on a narrow window the last items (the disks) are clipped first instead of dropping to a second line.
+- Same behaviour for Windows and Linux hosts. It shows the stats of the active tab, or of the pane you clicked when a tab is split; tabs without monitoring show nothing. The Monitor switch in the sidebar still turns it on and off.
+- Tested against an SSH server (`tools/qa/monbar-test.js`, 16 checks). The RDP bar uses the same code and layout but was not tested against an RDP host.
+
 ## 2.6.3
 **The remote-monitoring bar moved into the tab row, giving the session a whole row of screen back.**
 

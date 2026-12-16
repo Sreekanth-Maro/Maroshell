@@ -1,4 +1,4 @@
-// The remote-monitoring bar lives in the tab row (right side), not in its own row under the session.
+// The remote-monitoring bar lives in the bottom status bar (one line), not in its own row under the session.
 //   node tools/qa/monbar-test.js <exe> [app dir]      (needs the Docker ssh1 server on 127.0.0.1:2222)
 const fs = require('fs'), os = require('os'), path = require('path');
 const { App, Suite, sleep } = require('./lib'); const SV = require('./servers');
@@ -12,11 +12,14 @@ const exe = process.argv[2], extra = process.argv.slice(3), S = new Suite('Monit
   const vis = () => M.ev(`[...document.querySelectorAll('#monSlot .mon')].filter(m => m.offsetParent && !m.classList.contains('hidden')).length`);
   S.section('bar placement');
   const a = await open(ssh('mon-a')); S.ok('ssh connects', await M.waitFor(`!!(tabs.get(${J(a)}) && tabs.get(${J(a)}).live)`, 25000));
-  S.ok('stats appear in the tab row', await M.waitFor(`(() => { const m = document.querySelector('#monSlot .mon.cur'); return !!m && m.offsetParent !== null && /CPU/.test(m.textContent); })()`, 25000), await M.ev(`document.getElementById('monSlot').innerText`));
+  S.ok('stats appear in the status bar', await M.waitFor(`(() => { const m = document.querySelector('#monSlot .mon.cur'); return !!m && m.offsetParent !== null && /CPU/.test(m.textContent); })()`, 25000), await M.ev(`document.getElementById('monSlot').innerText`));
   S.ok('no monitoring row left under the session', await M.ev(`document.querySelectorAll('.leaf .mon').length === 0`));
-  const g = await M.ev(`(() => { const r = e => document.querySelector(e).getBoundingClientRect(); const slot = r('#monSlot'), tabs_ = r('#tabs'), row = r('#tabrow'), leaf = r('.leaf'), panes = r('#panes'); return { slotTop: slot.top, rowTop: row.top, rowH: row.height, tabsH: tabs_.height, leafBottom: leaf.bottom, panesBottom: panes.bottom, slotRight: slot.right, rowRight: row.right }; })()`);
-  S.ok('the bar sits inside the tab row, on its right', g && g.slotTop >= g.rowTop - 1 && g.slotRight <= g.rowRight + 1, J(g));
-  S.ok('the tab row did not grow (one line)', g && g.rowH <= 40, 'height ' + (g && g.rowH));
+  const g = await M.ev(`(() => { const r = e => document.querySelector(e).getBoundingClientRect(); const slot = r('#monSlot'), tabs_ = r('#tabs'), row = r('#status'), leaf = r('.leaf'), panes = r('#panes'); return { slotTop: slot.top, rowTop: row.top, rowH: row.height, tabsH: tabs_.height, leafBottom: leaf.bottom, panesBottom: panes.bottom, slotRight: slot.right, rowRight: row.right }; })()`);
+  S.ok('the bar sits inside the status bar', g && g.slotTop >= g.rowTop - 1 && g.slotRight <= g.rowRight + 1, J(g));
+  S.ok('the status bar stays one line', g && g.rowH <= 28, 'height ' + (g && g.rowH));
+  S.ok('the tab row is back to a plain one-line tab strip', g && g.tabsH <= 40, 'tabs ' + (g && g.tabsH));
+  S.ok('the status text and the version are still visible', await M.ev(`(() => { const a = document.getElementById('stext'), b = document.getElementById('sver'); return a.offsetWidth > 0 && b.offsetWidth > 0 && b.getBoundingClientRect().right <= innerWidth + 1; })()`));
+  S.ok('every stat is on one line (no wrapping)', await M.ev(`(() => { const m = document.querySelector('#monSlot .mon.cur'); const tops = new Set([...m.children].map(c => Math.round(c.getBoundingClientRect().top))); return tops.size === 1; })()`));
   S.ok('the session now reaches the bottom of the pane area (the freed row)', g && Math.abs(g.leafBottom - g.panesBottom) < 3, J(g));
   S.section('focus / tabs / panes');
   const l = await open({ type: 'local', name: 'plain' }); await sleep(1500);
