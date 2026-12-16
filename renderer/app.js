@@ -215,6 +215,7 @@ function activateWs(ws) {
 function setFocus(t) {
   activeId = t.id; setTimeout(refreshLogBtn, 0); activeWs = t.ws; t.ws.focus = t.id;
   t.ws.leaves.forEach(l => l.el.classList.toggle('focus', l === t));
+  for (const m of $('monSlot').children) m.classList.toggle('cur', m === t.monEl); // only the focused pane's stats are shown
   if (t.term) t.term.focus(); else if (t.rfb) t.rfb.focus(); else if (t.cfg.type === 'rdp' && t.rdpStarted) api.rdp.cmd(t.id, { cmd: 'focus' });
 }
 const activate = id => { const t = tabs.get(id); if (t) { activateWs(t.ws); setFocus(t); } };
@@ -274,12 +275,13 @@ async function connect(cfg, splitDir, replaceLeaf) {
     : type === 'rdp' ? '<div class="rdp"><div class="rdpmsg"></div></div>'
     : FILEONLY.includes(type) ? panel('full')
     : panel(type === 'ssh' && !parent && !(rep && rep.ws.leaves.size > 1) ? '' : 'collapsed') + '<div class="term"></div>';
-  const monHtml = ['ssh', 'rdp'].includes(type) ? '<div class="mon hidden"></div>' : '';
+  const monHtml = ''; // the monitoring bar lives in the tab row (#monSlot), not under the session: it saves a whole row of screen
   el.innerHTML = `<div class="lhead"><span class="dot"></span><span class="lt"></span><span class="lx" title="Close pane">✕</span></div><div class="lbody">${body}</div>${monHtml}`;
   el.querySelector('.lt').textContent = `${(type).toUpperCase()} · ${cfg.name || cfg.host}`;
   if (rep) rep.el.replaceWith(el); else if (parent) placeSplit(parent.el, el, splitDir); else ws.pane.appendChild(el);
 
-  const t = { id, cfg, ws, el, live: false, cwd: '.', sel: [], sftpEl: el.querySelector('.sftp'), monEl: el.querySelector('.mon'), monHist: [] };
+  const t = { id, cfg, ws, el, live: false, cwd: '.', sel: [], sftpEl: el.querySelector('.sftp'), monEl: null, monHist: [] };
+  if (['ssh', 'rdp'].includes(type)) { t.monEl = document.createElement('div'); t.monEl.className = 'mon hidden'; $('monSlot').appendChild(t.monEl); }
   tabs.set(id, t); ws.leaves.add(t);
   if (rep) closeLeaf(rep, true); // the old pane's connections end; its place in the layout is already taken by the new one
   el.addEventListener('mousedown', () => { if (activeId !== id) setFocus(t); }, true);
@@ -485,7 +487,7 @@ function closeLeaf(t, keepWs) {
   if (t.cfg.type === 'rdp') api.mon.stop(t.id);
   api.ssh.close(t.id); if (t.cfg.type === 'rdp') { api.rdp.close(t.id); delete lastRdpSig[t.id]; } try { t.term?.dispose(); } catch {} const r = t.rfb; t.rfb = null; try { if (r && !t.rfbDown) r.disconnect(); } // a session that already dropped must not be disconnected a second time (noVNC logs an error)
    catch {}
-  tabs.delete(t.id); t.ws.leaves.delete(t); detachLeafEl(t.el);
+  tabs.delete(t.id); t.ws.leaves.delete(t); detachLeafEl(t.el); if (t.monEl) t.monEl.remove();
   const ws = t.ws;
   if (ws.leaves.size === 0) { if (!keepWs) removeWs(ws); return; }
   if (ws.focus === t.id) ws.focus = null;

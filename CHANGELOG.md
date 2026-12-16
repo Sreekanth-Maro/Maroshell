@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.3
+**The remote-monitoring bar moved into the tab row, giving the session a whole row of screen back.**
+
+- The CPU, RAM, network, uptime, user and disk stats of an SSH or RDP host are now shown at the right end of the tab row instead of in their own row under the session. The session area reaches the bottom of the window.
+- It shows the stats of the active tab, or of the pane you clicked when the tab is split. Tabs without monitoring (local terminal, FTP, S3) show nothing there. On a narrow window the bar wraps to a second line rather than cutting stats off. The Monitor switch in the sidebar still turns it on and off.
+- Tested against an SSH server (`tools/qa/monbar-test.js`). The RDP bar uses the same code and layout but was not tested against an RDP host.
+
 ## 2.6.2
 **VNC clipboard now works both ways, automatically.**
 
