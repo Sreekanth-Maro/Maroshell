@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| **Sessions** | Saved sessions in folders, quick-connect filter, duplicate / import / export, **passwords and key passphrases saved encrypted**, live online/offline dot on every session |
+| **Sessions** | Saved sessions in folders, quick-connect filter, duplicate / import / export, **passwords and key passphrases saved encrypted (optionally with your own encryption password, asked once)**, live online/offline dot on every session |
 | **SSH** | Password, private key (+ passphrase) or OpenSSH agent login · **jump hosts / bastions (chainable)** · **auto-reconnect** · keep-alive · startup command · local port forwarding · host-key verification (trust on first use, changed keys refused) |
 | **Terminal** | Built-in **colour highlighting** of output (IPs, MACs, dates, errors, warnings, OK/UP…) with the MaroShell dark palette, always on; leaves text the server already coloured and full-screen programs alone |
 | **Records** | **Session logging** to timestamped text files (`Documents\MaroShell Logs`), per session or on demand |
@@ -18,7 +18,7 @@
 | **Other protocols** | Telnet · Mosh (through WSL) · **RDP in a tab** (Microsoft's own RDP engine, so NLA, clipboard, audio and dynamic resolution work) · VNC (built-in, with clipboard) · FTP / explicit FTPS · Amazon S3 and S3-compatible (MinIO, Wasabi, R2…) · Serial (COM) · WSL · local PowerShell |
 | **Workspace** | Tabs, **split panes** (mix any session types, draggable dividers), **MultiExec** (type once, send to all), **macros** (record / edit / replay with `{{sleep:ms}}`), find in scrollback, font zoom |
 | **Copy / paste** | Select to copy, right-click to paste, `Ctrl+Shift+C/V`, `Shift+Insert`; **Clear** screen with the toolbar button or `Ctrl+Shift+K`; VNC clipboard syncs both ways |
-| **Look** | OLED-black theme, neon accents, custom title bar |
+| **Look** | OLED-black default (MaroShell Black) with neon accents and a custom title bar · **Settings → Appearance**: 7 themes (MaroShell Black, Midnight Black, Graphite Night, Deep Ocean, Ember Dusk, Evergreen, Violet Dusk), each with 4 terminal colour schemes, applied live |
 
 ### Shortcuts
 

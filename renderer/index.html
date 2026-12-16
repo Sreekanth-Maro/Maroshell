@@ -91,8 +91,42 @@
 </div></div>
 <div id="updModal" class="hidden"><div class="dlg" style="width:520px"><h3 id="updTitle">Updates</h3><div id="updInfo" class="updinfo"></div><pre id="updNotes" class="updnotes hidden"></pre><div id="updBar" class="updbar hidden"><i></i></div><div class="btns"><button id="updMain" class="primary">Check for updates</button><button id="updPage" class="hidden">View on GitHub</button><button id="updClose">Close</button></div></div></div>
 <div id="askm" class="hidden"><div class="dlg" style="width:340px"><label id="askl"></label><input id="aski"><div class="btns"><button id="askok" class="primary">OK</button><button id="askno">Cancel</button></div></div></div>
+<div id="themeModal" class="hidden"><div class="dlg" style="width:600px"><h3>Appearance</h3>
+  <div class="hint">Themes recolour the window; the layout stays the same. Each theme has its own terminal colours.</div>
+  <div class="lbl">Theme</div><div id="themeGrid"></div>
+  <div class="lbl">Terminal colours for <b id="schemeOf"></b></div><div id="schemeGrid"></div>
+  <pre id="themePreview"></pre>
+  <div class="btns"><button id="themeReset">Reset to MaroShell Black</button><button id="themeClose" class="primary">Done</button></div>
+</div></div>
+<div id="vaultModal" class="hidden"><div class="dlg" style="width:460px"><h3 id="vaultTitle">Encryption password</h3>
+  <div id="vaultOff">
+    <div id="vaultWhy" class="hint">Choose a password to encrypt the passwords you save in MaroShell. It is asked once, and again only when you start MaroShell and connect to a saved session.</div>
+    <label>New encryption password (at least 8 characters) <input id="v_new" type="password" autocomplete="new-password"></label>
+    <label>Repeat it <input id="v_new2" type="password" autocomplete="new-password"></label>
+    <div class="warnbox"><b>Please remember this password.</b> It is not stored anywhere and is never sent anywhere. Nobody can recover it: not you, and not the MaroShell developers. If you forget it, the saved passwords can never be read again and you will have to type them in again. Your sessions themselves stay.</div>
+    <label class="chk"><input type="checkbox" id="v_rem1"> Remember it on this computer (do not ask again; kept in the Windows / Linux system keyring)</label>
+  </div>
+  <div id="vaultOn" class="hidden">
+    <div class="hint">An encryption password is set. Saved passwords are encrypted with it.</div>
+    <label class="chk"><input type="checkbox" id="v_rem2"> Remember it on this computer (do not ask again; kept in the Windows / Linux system keyring)</label>
+    <label>Current encryption password <input id="v_old" type="password" autocomplete="current-password"></label>
+    <label>New encryption password (to change it) <input id="v_chg" type="password" autocomplete="new-password"></label>
+    <label>Repeat the new password <input id="v_chg2" type="password" autocomplete="new-password"></label>
+    <div class="hint">A forgotten password cannot be recovered by anyone.</div>
+  </div>
+  <div id="vaultErr" class="hidden"></div>
+  <div class="btns"><button id="vaultTurnOff" class="hidden">Turn off</button><button id="vaultSkip" class="hidden">Save without it</button><button id="vaultOk" class="primary">Turn on</button><button id="vaultCancel">Cancel</button></div>
+</div></div>
+<div id="lockm" class="hidden"><div class="dlg" style="width:400px"><h3>Encryption password</h3>
+  <div class="hint" id="lockwhy">Enter your encryption password to use your saved passwords.</div>
+  <input id="lockpw" type="password" placeholder="Encryption password" autocomplete="current-password"><div id="lockerr" class="hidden"></div>
+  <label class="chk"><input type="checkbox" id="lockrem"> Remember it on this computer (do not ask again)</label>
+  <div class="hint">If you forgot it: it cannot be recovered by anyone, including the developers.</div>
+  <div class="btns"><button id="lockok" class="primary">Unlock</button><button id="lockno">Cancel</button></div>
+</div></div>
 <div id="ctx" class="hidden"></div>
 
+<script src="themes.js"></script>
 <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
 <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
 <script src="../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>

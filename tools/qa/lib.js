@@ -44,7 +44,8 @@ class Page {
 class App {
   constructor(exe, args = [], opts = {}) { this.exe = exe; this.args = args; this.opts = opts; this.problems = []; this.pages = new Map(); }
   async start(profileDir) {
-    this.port = 9000 + ((process.pid + Math.floor(Math.random() * 900)) % 900);
+    // a debug port nothing else uses: another run (or a long soak test) on the same port would be driven, and closed, by this one
+    for (let i = 0; i < 40; i++) { this.port = 9000 + ((process.pid + Math.floor(Math.random() * 900)) % 900); try { await get(`http://127.0.0.1:${this.port}/json/version`); } catch { break; } }
     this.prof = profileDir || fs.mkdtempSync(path.join(os.tmpdir(), 'maro-qa-'));
     if (!fs.existsSync(path.join(this.prof, 'sessions.json'))) fs.writeFileSync(path.join(this.prof, 'sessions.json'), '[]');
     this.exited = false; this.exitCode = null;

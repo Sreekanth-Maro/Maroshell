@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const PLAT = window.api.platform, ON_WIN = PLAT === 'win32', ON_LINUX = PLAT === 'linux';
 const tabs = new Map();
 let activeId = null, fontSize = 14, multiExec = false, editing = null, dlgType = 'ssh';
+let vaultOn = false; // a master password is set (kept in step by startup / openVault / lockNow)
 let sessions = [], status = {}; // status[id] = ms | null (offline) | undefined (unknown)
 const collapsed = new Set(JSON.parse(localStorage.getItem('collapsed') || '[]'));
 const DEFPORT = { ssh: 22, telnet: 23, mosh: 22, rdp: 3389, vnc: 5900, ftp: 21, serial: 115200 };
@@ -76,7 +77,7 @@ function renderTree() {
       d.title = s.jump ? 'via jump host: ' + ((sessions.find(x => x.id === s.jump) || {}).name || '?') : !CHECKABLE.includes(s.type) ? (s.type || '').toUpperCase() : `${s.username ? s.username + '@' : ''}${s.host}:${s.port}  ·  ${ms === undefined ? 'checking…' : ms === null ? 'unreachable' : 'online (' + ms + ' ms)'}`;
       d.ondblclick = () => connect(s);
       d.oncontextmenu = e => { e.preventDefault(); menu(e, [['Connect', () => connect(s)], ['Edit', () => openDlg(s)],
-        ['Duplicate', async () => { await api.sessions.save({ ...s, id: undefined, name: (s.name || s.host) + ' (copy)' }); loadSessions(); }],
+        ['Duplicate', async () => { if (vaultLocked && s._locked && !(await ensureUnlocked('Enter your encryption password to copy this session.'))) return; s = sessions.find(x => x.id === s.id) || s; await api.sessions.save({ ...s, id: undefined, name: (s.name || s.host) + ' (copy)' }); loadSessions(); }],
         ['Forget host key', () => { api.forgetHost(s.host, s.port); setStatus('Host key forgotten for ' + s.host); }],
         ['Delete', async () => { if (confirm(`Delete session "${s.name || s.host}"?`)) { await api.sessions.del(s.id); loadSessions(); } }]]); };
       root.appendChild(d);
@@ -142,7 +143,11 @@ function fillJump() {
   const sel = $('f_jump'); sel.innerHTML = '<option value="">None (direct)</option>';
   for (const s of sessions) if ((s.type || 'ssh') === 'ssh' && s.id !== editing?.id) { const o = document.createElement('option'); o.value = s.id; o.textContent = `${s.name || s.host}  (${s.username ? s.username + '@' : ''}${s.host})`; sel.appendChild(o); }
 }
-function openDlg(s) {
+async function openDlg(s) {
+  if (s && vaultLocked && s._locked) { if (!(await ensureUnlocked('Enter your encryption password to edit this session.'))) return; s = sessions.find(x => x.id === s.id) || s; }
+  openDlgNow(s);
+}
+function openDlgNow(s) {
   editing = s && !s._new ? s : null;
   $('dlgTitle').textContent = editing ? 'Edit session' : 'New session';
   $('f_name').value = s?.name || ''; $('f_folder').value = s?.folder || ''; $('f_host').value = s?.host || '';
@@ -174,15 +179,25 @@ $('typeBar').onclick = e => { if (e.target.dataset.t) setType(e.target.dataset.t
 $('f_auth').onchange = refreshDlg;
 $('f_browse').onclick = async () => { const p = await api.pickKey(); if (p) $('f_key').value = p; };
 $('dlgCancel').onclick = () => $('modal').classList.add('hidden');
-async function saveDlg() { const s = readDlg(); if (!valid(s)) return null; try { s.id = await api.sessions.save(s); } catch (e) { setStatus('Could not save session: ' + e.message); return null; } $('modal').classList.add('hidden'); await loadSessions(); return s; }
+async function saveDlg() {
+  const s = readDlg(); if (!valid(s)) return null;
+  if (s.password || s.passphrase) { // saving a secret: the first time, offer to protect it with an encryption password
+    const st = await api.vault.status(); vaultOn = st.enabled; vaultLocked = st.enabled && !st.unlocked;
+    if (st.enabled) { if (!(await ensureUnlocked('Enter your encryption password to save this password.'))) return null; }
+    else if (localStorage.getItem('vaultDeclined') !== '1') {
+      const r = await vaultDialog('create-save', st); if (r === 'cancel') return null;
+      if (r === 'skip') localStorage.setItem('vaultDeclined', '1');
+    }
+  }
+  try { s.id = await api.sessions.save(s); } catch (e) { setStatus('Could not save session: ' + e.message); return null; } $('modal').classList.add('hidden'); await loadSessions(); return s; }
 $('dlgSave').onclick = saveDlg;
 $('dlgOk').onclick = async () => { const s = await saveDlg(); if (s) connect(s); };
 $('dlgTmp').onclick = () => { const s = readDlg(); if (!valid(s)) return; $('modal').classList.add('hidden'); connect(s); };
 $('btnNew').onclick = () => openDlg(null);
 $('btnLocal').onclick = () => connect({ type: 'local', name: 'Local shell' });
 const recheck = () => { status = {}; renderTree(); setStatus('Checking connectivity…'); checkAll().then(() => setStatus('Connectivity checked')); };
-const doExport = async () => { try { const r = await api.sessions.export(); if (r?.error) setStatus(r.error); else if (r && r.count != null) setStatus(`Exported ${r.count} sessions`); } catch (e) { setStatus('Export failed: ' + e.message); } };
-const doImport = async () => { try { const r = await api.sessions.import(); if (r?.error) setStatus(r.error); else if (r?.count != null) { setStatus(`Imported ${r.count} sessions`); loadSessions(); } } catch (e) { setStatus('Import failed: ' + e.message); } };
+const doExport = async () => { if (!(await ensureUnlocked('Enter your encryption password to export your sessions.'))) return; try { const r = await api.sessions.export(); if (r?.error) setStatus(r.error); else if (r && r.count != null) setStatus(`Exported ${r.count} sessions`); } catch (e) { setStatus('Export failed: ' + e.message); } };
+const doImport = async () => { if (!(await ensureUnlocked('Enter your encryption password to import sessions.'))) return; try { const r = await api.sessions.import(); if (r?.error) setStatus(r.error); else if (r?.count != null) { setStatus(`Imported ${r.count} sessions`); loadSessions(); } } catch (e) { setStatus('Import failed: ' + e.message); } };
 
 // ---------- workspaces (tabs) holding split leaves ----------
 const wsps = new Map(); let activeWs = null, wsSeq = 0;
@@ -263,6 +278,10 @@ function detachLeafEl(el) {
 
 // splitDir: put the new pane next to the active one. replaceLeaf: reconnect, the new pane takes the old pane's exact place.
 async function connect(cfg, splitDir, replaceLeaf) {
+  if (vaultLocked && (cfg._locked || cfg.jump)) { // a saved password is needed: ask for the encryption password once
+    if (!(await ensureUnlocked('Enter your encryption password to use the saved password for ' + (cfg.name || cfg.host || 'this session') + '.'))) return;
+    if (cfg.id) cfg = sessions.find(x => x.id === cfg.id) || cfg;
+  }
   const type = cfg.type || 'ssh';
   const id = 't' + Date.now() + Math.random().toString(36).slice(2, 5);
   const rep = replaceLeaf && tabs.has(replaceLeaf.id) ? replaceLeaf : null;
@@ -546,11 +565,7 @@ function followTo(t, p) { if (!followOn || !t || !t.sftpEl || !t.live || (t.cfg.
 api.cwd.onData((id, p) => followTo(tabs.get(id), p));
 // ---------- terminal colour palettes + syntax highlighting ----------
 // ---------- built-in terminal palette + always-on syntax highlighting ----------
-const TERM_THEME = {
-  background: '#000000', foreground: '#d6deeb', cursor: '#00e5ff', selectionBackground: '#1f3a6e',
-  black: '#000000', red: '#ff4d6d', green: '#2dff8a', yellow: '#ffd166', blue: '#4d9dff', magenta: '#c678ff', cyan: '#00e5ff', white: '#d6deeb',
-  brightBlack: '#4a5268', brightRed: '#ff7a93', brightGreen: '#6dffad', brightYellow: '#ffe08a', brightBlue: '#7ab6ff', brightMagenta: '#d9a8ff', brightCyan: '#6ff3ff', brightWhite: '#ffffff'
-};
+const TERM_THEME = { ...MaroThemes.current().scheme.term }; // the chosen terminal colour scheme (Settings > Appearance); the original is MaroShell Black / Neon
 // Highlighting works on the decoded text of each chunk, outside escape sequences, and only where the server has not set its own colour.
 const ESC_SPLIT = /(\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()#][0-9A-Za-z]|\x1b[=>78DEHMNOc])/;
 const HL_RE = new RegExp([
@@ -763,6 +778,7 @@ $('findNext').onclick = () => tabs.get(activeId)?.search?.findNext($('findInput'
 $('findPrev').onclick = () => tabs.get(activeId)?.search?.findPrevious($('findInput').value);
 
 document.addEventListener('keydown', e => {
+  if (!$('lockm').classList.contains('hidden')) return; // the password box is open: nothing behind it reacts
   const inTerm = !!(e.target.closest && e.target.closest('.xterm')); // inside a terminal, plain Ctrl+N/T/W go to the remote program
   if (e.ctrlKey && e.code === 'KeyN' && (e.shiftKey || !inTerm)) { e.preventDefault(); openDlg(null); }
   if (e.ctrlKey && e.code === 'KeyT' && (e.shiftKey || !inTerm)) { e.preventDefault(); $('btnLocal').click(); }
@@ -773,10 +789,10 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey && e.code === 'Tab') { e.preventDefault(); const k = [...wsps.values()]; if (k.length) activateWs(k[(k.indexOf(activeWs) + 1) % k.length]); }
   if (e.ctrlKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoom(1); }
   if (e.ctrlKey && e.key === '-') { e.preventDefault(); zoom(-1); }
-  if (e.key === 'Escape') { $('modal').classList.add('hidden'); $('macroModal').classList.add('hidden'); if (!/^(downloading|installing)$/.test(upd.state)) $('updModal').classList.add('hidden'); $('findbar').classList.add('hidden'); }
+  if (e.key === 'Escape') { $('modal').classList.add('hidden'); $('macroModal').classList.add('hidden'); if (!/^(downloading|installing)$/.test(upd.state)) $('updModal').classList.add('hidden'); $('findbar').classList.add('hidden'); $('themeModal').classList.add('hidden'); if (!$('vaultModal').classList.contains('hidden')) $('vaultCancel').click(); }
 });
 window.addEventListener('resize', () => { for (const t of tabs.values()) try { t.fit?.fit(); } catch {} });
-loadSessions();
+startup();
 window.api.version().then(v => { $('sver').textContent = 'v' + v; });
 // ---------- updates: title-bar badge + "About & updates" dialog (no status-bar banner) ----------
 const upd = { state: 'idle', info: null, checkedAt: null, error: '', pct: 0 };
@@ -838,10 +854,140 @@ $('btnSettings').onclick = () => {
     ['A+  Larger terminal font', () => zoom(1)], ['A−  Smaller terminal font', () => zoom(-1)], ['A   Reset font size', () => zoom(14 - fontSize)],
     [right ? '⇤ Move session pane to the left' : '⇥ Move session pane to the right', () => { localStorage.sideRight = right ? '0' : '1'; applySide(); refitAll(); }],
     ['↔ Reset session pane width', () => { localStorage.removeItem('sideW'); applySide(); refitAll(); }],
+    ['🎨 Appearance: themes and terminal colours…', openAppearance],
+    ['🔑 Encryption password…', openVault],
+    ...(vaultOn && !vaultLocked ? [['🔒 Lock saved passwords now', lockNow]] : []),
     ['Open log folder', () => api.log.openFolder()],
     ['About MaroShell…', openUpd]
   ]);
 };
+
+// ---------- appearance: themes + terminal colour schemes ----------
+function applyScheme() {
+  Object.assign(TERM_THEME, MaroThemes.current().scheme.term);
+  for (const t of tabs.values()) if (t.term) t.term.options.theme = { ...TERM_THEME };
+  document.querySelectorAll('.term').forEach(e => { e.style.background = TERM_THEME.background; });
+}
+function renderAppearance() {
+  const M = MaroThemes, cur = M.current(), tg = $('themeGrid'), sg = $('schemeGrid');
+  tg.innerHTML = ''; sg.innerHTML = '';
+  for (const th of M.THEMES) {
+    const c = document.createElement('div'); c.className = 'tcard' + (th.id === cur.theme.id ? ' on' : '');
+    const sw = document.createElement('div'); sw.className = 'sw';
+    for (const k of ['bg', 'p2', 'p3', 'a1', 'a2']) { const i = document.createElement('i'); i.style.background = th.ui[k]; sw.appendChild(i); }
+    const b = document.createElement('b'); b.textContent = th.name; const sm = document.createElement('small'); sm.textContent = th.note;
+    c.append(sw, b, sm);
+    c.onclick = () => { localStorage.setItem(M.KEY, th.id); M.applyUi(th); applyScheme(); renderAppearance(); };
+    tg.appendChild(c);
+  }
+  $('schemeOf').textContent = cur.theme.name;
+  for (const sc of cur.theme.schemes) {
+    const c = document.createElement('div'); c.className = 'scard' + (sc.id === cur.scheme.id ? ' on' : '');
+    const d = document.createElement('div'); d.className = 'dots'; d.style.background = sc.term.background;
+    for (const k of ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan']) { const i = document.createElement('i'); i.style.background = sc.term[k]; d.appendChild(i); }
+    const n = document.createElement('span'); n.textContent = sc.name; c.append(d, n);
+    c.onclick = () => { localStorage.setItem(M.SKEY(cur.theme.id), sc.id); applyScheme(); renderAppearance(); };
+    sg.appendChild(c);
+  }
+  const T = cur.scheme.term, pv = $('themePreview'); pv.innerHTML = ''; pv.style.background = T.background; pv.style.color = T.foreground;
+  const part = (txt, col) => { const s = document.createElement('span'); s.textContent = txt; if (col) s.style.color = T[col] || col; pv.appendChild(s); };
+  part('admin@maroshell', 'brightGreen'); part(':'); part('~/projects', 'brightBlue'); part('$ ls -la\n');
+  part('drwxr-xr-x ', 'blue'); part('deploy.sh  '); part('config.yml  ', 'yellow'); part('notes.txt\n');
+  part('2026-12-16 10:42:07 ', 'brightBlack'); part('ok ', 'green'); part('service started on '); part('192.168.5.49', 'cyan'); part('\n');
+  part('warning: ', 'yellow'); part('disk 91% full   '); part('error: ', 'red'); part('permission denied\n');
+  part('admin@maroshell', 'brightGreen'); part(':'); part('~/projects', 'brightBlue'); part('$ '); part('█', T.cursor);
+}
+function openAppearance() { renderAppearance(); $('themeModal').classList.remove('hidden'); }
+$('themeClose').onclick = () => $('themeModal').classList.add('hidden');
+$('themeReset').onclick = () => { for (const th of MaroThemes.THEMES) localStorage.removeItem(MaroThemes.SKEY(th.id)); localStorage.removeItem(MaroThemes.KEY); MaroThemes.applyUi(MaroThemes.current().theme); applyScheme(); renderAppearance(); };
+
+// ---------- encryption password (app-level encryption of saved secrets) ----------
+// Asked for once, the first time you save a password (with a clear warning that it cannot be recovered). After that MaroShell starts without asking;
+// the password is only asked, once per start, when a saved password is actually needed (connecting, editing). "Remember" keeps the key in the system keyring.
+let vaultLocked = false; // a password is set and has not been entered since MaroShell started (or since Lock now)
+const vaultClear = () => { for (const i of ['v_new', 'v_new2', 'v_old', 'v_chg', 'v_chg2']) $(i).value = ''; $('vaultErr').classList.add('hidden'); };
+const vaultErr = m => { $('vaultErr').textContent = m; $('vaultErr').classList.remove('hidden'); };
+// mode: 'create' (Settings), 'create-save' (first save of a password), 'manage' (already set). Resolves 'done' | 'skip' | 'cancel'.
+function vaultDialog(mode, st) {
+  return new Promise(res => {
+    vaultClear(); const manage = mode === 'manage', fromSave = mode === 'create-save';
+    $('vaultOff').classList.toggle('hidden', manage); $('vaultOn').classList.toggle('hidden', !manage);
+    $('vaultTurnOff').classList.toggle('hidden', !manage); $('vaultSkip').classList.toggle('hidden', !fromSave);
+    $('vaultTitle').textContent = fromSave ? 'Protect your saved passwords' : 'Encryption password';
+    $('vaultOk').textContent = manage ? 'Save changes' : fromSave ? 'Encrypt and save' : 'Turn on';
+    $('v_rem1').checked = false; $('v_rem2').checked = !!(st && st.remembered);
+    $('vaultWhy').textContent = fromSave ? 'You are saving a password. Choose an encryption password to protect the passwords MaroShell stores. You will not be asked for it again when you save, only once after each start when a saved password is needed.' : 'Choose a password to encrypt the passwords you save in MaroShell. It is only asked once after each start, when a saved password is needed.';
+    const close = r => { vaultClear(); $('vaultModal').classList.add('hidden'); res(r); };
+    $('vaultCancel').onclick = () => close('cancel'); $('vaultSkip').onclick = () => close('skip');
+    const busy = on => { $('vaultOk').disabled = on; };
+    $('vaultOk').onclick = async () => {
+      $('vaultErr').classList.add('hidden');
+      if (!manage) {
+        const a = $('v_new').value, b = $('v_new2').value;
+        if (a.length < 8) return vaultErr('The encryption password needs at least 8 characters');
+        if (a !== b) return vaultErr('The two passwords are not the same');
+        busy(true); const r = await api.vault.enable(a, $('v_rem1').checked); busy(false);
+        if (!r.ok) return vaultErr(r.error);
+        vaultOn = true; vaultLocked = false; setStatus('Encryption password is on: saved passwords are now encrypted with it'); return close('done');
+      }
+      const o = $('v_old').value, a = $('v_chg').value, b = $('v_chg2').value, rem = $('v_rem2').checked;
+      if (!o) return vaultErr('Type your current encryption password');
+      if (a || b) {
+        if (a.length < 8) return vaultErr('The new password needs at least 8 characters');
+        if (a !== b) return vaultErr('The two new passwords are not the same');
+      }
+      busy(true); let r = { ok: true };
+      if (a) r = await api.vault.change(o, a); else { const u = await api.vault.unlock(o); r = u; }
+      if (r.ok && rem !== !!(st && st.remembered) || (r.ok && a && rem)) r = await api.vault.remember(rem);
+      busy(false);
+      if (!r.ok) return vaultErr(r.error);
+      setStatus(a ? 'Encryption password changed' : 'Saved'); close('done');
+    };
+    $('vaultTurnOff').onclick = async () => {
+      const o = $('v_old').value; $('vaultErr').classList.add('hidden');
+      if (!o) return vaultErr('Type your current encryption password to turn it off');
+      if (!confirm('Turn the encryption password off? Saved passwords go back to being protected only by your system account (Windows login / Linux keyring).')) return;
+      const r = await api.vault.disable(o);
+      if (!r.ok) return vaultErr(r.error);
+      vaultOn = false; vaultLocked = false; setStatus('Encryption password is off'); close('done');
+    };
+    $('vaultModal').classList.remove('hidden'); $(manage ? 'v_old' : 'v_new').focus();
+  });
+}
+async function openVault() {
+  let st = await api.vault.status(); vaultOn = st.enabled; vaultLocked = st.enabled && !st.unlocked;
+  if (vaultLocked && !(await ensureUnlocked('Enter your encryption password to change its settings.'))) return;
+  st = await api.vault.status(); await vaultDialog(st.enabled ? 'manage' : 'create', st);
+}
+// The small "enter your password" box. Resolves true when unlocked, false when cancelled.
+function askUnlock(why) {
+  return new Promise(res => {
+    const pw = $('lockpw'), ok = $('lockok'), er = $('lockerr'); $('lockwhy').textContent = why || 'Enter your encryption password to use your saved passwords.';
+    $('lockm').classList.remove('hidden'); pw.value = ''; $('lockrem').checked = false; er.classList.add('hidden'); pw.focus();
+    const end = v => { pw.value = ''; $('lockm').classList.add('hidden'); pw.onkeydown = ok.onclick = $('lockno').onclick = null; res(v); };
+    const go = async () => {
+      if (!pw.value) return; ok.disabled = true; const r = await api.vault.unlock(pw.value, $('lockrem').checked); ok.disabled = false;
+      if (r.ok) end(true); else { er.textContent = r.error; er.classList.remove('hidden'); pw.select(); }
+    };
+    ok.onclick = go; $('lockno').onclick = () => end(false);
+    pw.onkeydown = e => { if (e.key === 'Enter') go(); if (e.key === 'Escape') end(false); };
+  });
+}
+let unlockP = null; // many sessions opened at once share one prompt
+function ensureUnlocked(why) {
+  if (!vaultLocked) return Promise.resolve(true);
+  return unlockP ||= askUnlock(why).then(async ok => { if (ok) { vaultLocked = false; await loadSessions(); } return ok; }).finally(() => { unlockP = null; });
+}
+async function lockNow() {
+  await api.vault.lock(); vaultLocked = true;
+  for (const id of ['modal', 'vaultModal', 'askm']) $(id).classList.add('hidden');
+  $('f_pass').value = ''; $('f_phrase').value = ''; vaultClear();
+  await loadSessions(); setStatus('Locked: your encryption password is asked again when a saved password is needed');
+}
+async function startup() {
+  const v = await api.vault.status(); vaultOn = v.enabled; vaultLocked = v.enabled && !v.unlocked; // no password prompt at start: it is asked only when needed
+  loadSessions();
+}
 
 // ---------- session pane: drag to resize, dock left/right ----------
 function applySide() {

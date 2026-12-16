@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.0
+**Optional master password for saved secrets, and themes with their own terminal colours.**
+
+- **Encryption password for saved passwords.** The first time you save a session with a password, MaroShell offers to protect it with an encryption password of your choice, with a clear warning that it cannot be recovered by anyone, including the developers. After that it never interrupts you: MaroShell starts straight in, you see and can organise your sessions without it, and the password is asked **once per start, only when a saved password is actually needed** (connecting, editing, copying, import/export). Passwords are encrypted inside the app (AES-256-GCM, key made with scrypt). Only a random salt and an encrypted check value are stored, never the password or the key.
+  - "Remember it on this computer" (optional) keeps the key in the Windows / Linux system keyring so it is not asked at all on this computer. Off by default.
+  - "Save without it" keeps the previous behaviour (protected by your Windows login / Linux keyring) and the question is not asked again. Settings > Encryption password… sets, changes or turns it off at any time, and Settings > Lock saved passwords now forgets the key until the next use.
+  - Wrong guesses are delayed. While locked nothing is revealed, saving a password is refused, and sessions without a saved password open as usual. Connections that are already open keep working.
+- **Themes (Settings > Appearance…).** Seven themes with their own names: MaroShell Black (the original look and the default), Midnight Black, Graphite Night, Deep Ocean, Ember Dusk, Evergreen and Violet Dusk. Each recolours the window only; nothing moves or changes size. Each theme has four terminal colour schemes (28 in all), shown with a live preview, applied to open terminals at once and remembered. "Reset" returns to the original look.
+- Tests: `tools/test-vault.js` (12 checks), `tools/test-themes.js` (13 checks, including readable contrast for every colour), `tools/qa/vault-theme-test.js` (62 checks in the real app: first-save prompt and warning, no prompt at start, asked once when needed, wrong and right password, remember on this computer, change, turn off, every theme, layout unchanged, persistence).
+
 ## 2.6.4
 **The remote-monitoring bar moved from the tab row into the bottom status bar, on one line.**
 

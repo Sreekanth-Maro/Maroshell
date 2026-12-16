@@ -12,6 +12,7 @@ const { Client } = require('ssh2');
 const { WebSocketServer } = require('ws');
 const P = require('./platform');
 const SIO = require('./sessionsio');
+const VAULT = require('./vault');
 const { IS_WIN, IS_LINUX } = P;
 
 // AppImage: the chrome-sandbox helper cannot be setuid inside the image, so Chromium's sandbox is unavailable there (same as every Electron AppImage).
@@ -62,26 +63,39 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.whenReady().then(() => { migrateOldData(); createWindow(); cleanOldInstallers(); });
+  app.whenReady().then(async () => { migrateOldData(); await autoUnlock(); createWindow(); cleanOldInstallers(); });
 }
 app.on('window-all-closed', () => { for (const c of conns.values()) try { c.close(); } catch {} app.quit(); });
 
-// ---------- saved sessions (secrets encrypted with Windows DPAPI via safeStorage) ----------
-const enc = async s => {
+// ---------- saved sessions ----------
+// Secrets are encrypted with the system keyring (Windows DPAPI / Linux keyring via safeStorage). With the optional master password
+// (vault.json) they are sealed with a key made from that password instead (AES-256-GCM): the key only exists in memory while unlocked.
+let vaultKey = null, vaultMetaCache;
+const vaultMeta = () => { if (vaultMetaCache === undefined) { try { vaultMetaCache = readJson('vault.json', null, true); } catch { vaultMetaCache = null; } } return vaultMetaCache; };
+const vaultOn = () => !!vaultMeta();
+const isLocked = () => vaultOn() && !vaultKey;
+const encSys = async s => {
   if (!s) return '';
   s = String(s);
   try { if (await safeStorage.isAsyncEncryptionAvailable()) return 'enc:' + (await safeStorage.encryptStringAsync(s)).toString('base64'); } catch {}
   return safeStorage.isEncryptionAvailable() ? 'enc:' + safeStorage.encryptString(s).toString('base64') : 'raw:' + s;
 };
+const enc = async s => {
+  if (!s) return '';
+  if (!vaultOn()) return encSys(s);
+  if (!vaultKey) throw new Error('Enter the encryption password first.');
+  return VAULT.seal(vaultKey, String(s));
+};
 const dec = async s => {
   if (!s) return '';
+  if (VAULT.isSealed(s)) { if (!vaultKey) return ''; try { return VAULT.open(vaultKey, s); } catch { return ''; } }
   if (!s.startsWith('enc:')) return s.replace(/^raw:/, '');
   const buf = Buffer.from(s.slice(4), 'base64');
   try { if (await safeStorage.isAsyncEncryptionAvailable()) return (await safeStorage.decryptStringAsync(buf)).result; } catch {}
   try { return safeStorage.decryptString(buf); } catch { return ''; }
 };
 ipcMain.handle('secure:info', () => { let ok = false, backend = IS_WIN ? 'dpapi' : ''; try { ok = safeStorage.isEncryptionAvailable(); if (IS_LINUX && safeStorage.getSelectedStorageBackend) backend = safeStorage.getSelectedStorageBackend(); } catch {} return { ok: ok && backend !== 'basic_text', backend }; });
-const undecryptable = async s => !!s && String(s).startsWith('enc:') && !(await dec(s));
+const undecryptable = async s => !!s && (String(s).startsWith('enc:') || VAULT.isSealed(s)) && !(await dec(s));
 const readJson = (f, d, strict) => {
   let txt;
   try { txt = fs.readFileSync(userFile(f), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return d; throw e; } // transient IO error: abort, never fall back to empty and overwrite
@@ -106,11 +120,15 @@ const open = async s => ({ ...s, password: await dec(s.password), passphrase: aw
 const seal = async s => ({ ...s, password: await enc(s.password), passphrase: await enc(s.passphrase) });
 const newId = () => crypto.randomUUID();
 
-ipcMain.handle('sessions:list', async () => { try { return await Promise.all(readSessions().map(x => open(x).catch(() => null))).then(l => l.filter(Boolean)); } catch { return []; } });
+// Locked: the list is still shown (names, hosts) but without secrets; a session that has one is marked so the app can ask for the password when it is needed.
+const lockedView = s => ({ ...s, password: '', passphrase: '', _locked: !!(s.password || s.passphrase) });
+ipcMain.handle('sessions:list', async () => { if (isLocked()) return readSessions().map(lockedView); try { return await Promise.all(readSessions().map(x => open(x).catch(() => null))).then(l => l.filter(Boolean)); } catch { return []; } });
 // Every change to sessions.json runs one after the other, so two quick saves (or a save during an import) can never overwrite each other.
 let sessionsChain = Promise.resolve();
 const serial = fn => (...a) => { const r = sessionsChain.then(() => fn(...a)); sessionsChain = r.catch(() => {}); return r; };
 ipcMain.handle('sessions:save', serial(async (_e, s) => {
+  delete s._locked;
+  if (isLocked() && (s.password || s.passphrase)) throw new Error('Enter the encryption password first.');
   s.id = s.id || newId();
   const sealed = await seal(s);
   const list = readSessions();
@@ -121,6 +139,7 @@ ipcMain.handle('sessions:save', serial(async (_e, s) => {
 }));
 ipcMain.handle('sessions:delete', serial((_e, ids) => { const set = new Set([].concat(ids)); writeJson('sessions.json', readSessions().filter(s => !set.has(s.id))); }));
 ipcMain.handle('sessions:export', async () => {
+  if (isLocked()) return { error: 'Enter the encryption password first.' };
   const r = await dialog.showSaveDialog(win, { title: 'Export sessions', defaultPath: 'maroshell-sessions.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
   if (r.canceled) return { canceled: true };
   const inc = dialog.showMessageBoxSync(win, { type: 'question', buttons: ['Without passwords', 'Include passwords (plain text)'], defaultId: 0, message: 'Include saved passwords in the export file?', detail: 'Passwords would be readable by anyone who gets the file.' }) === 1;
@@ -129,6 +148,7 @@ ipcMain.handle('sessions:export', async () => {
   return { count: list.length };
 });
 ipcMain.handle('sessions:import', serial(async () => {
+  if (isLocked()) return { error: 'Enter the encryption password first.' };
   const r = await dialog.showOpenDialog(win, { title: 'Import sessions', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
   if (r.canceled) return { canceled: true };
   let incoming; try { incoming = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')); } catch { return { error: 'Not a valid sessions file' }; }
@@ -146,6 +166,69 @@ ipcMain.handle('sessions:import', serial(async () => {
   const list = readSessions(); list.push(...sealedAll);
   writeJson('sessions.json', list); return { count: n };
 }));
+
+// ---------- encryption password (optional) ----------
+// Re-encrypts every saved secret: each one is read with the current method and written with the new one. A secret that cannot be read is left as it is.
+const reseal = async (list, toFn) => { for (const s of list) for (const f of ['password', 'passphrase']) { if (!s[f]) continue; const plain = await dec(s[f]); if (plain) s[f] = await toFn(plain); } return list; };
+const vaultStatus = () => ({ enabled: vaultOn(), unlocked: !!vaultKey, remembered: !!(vaultMeta() && vaultMeta().remember) });
+const vaultFail = { ok: false, error: 'That password is not right' };
+const keyringOk = () => { try { if (!safeStorage.isEncryptionAvailable()) return false; if (IS_LINUX && safeStorage.getSelectedStorageBackend && safeStorage.getSelectedStorageBackend() === 'basic_text') return false; return true; } catch { return false; } };
+// "Remember on this computer": the key is kept in the system keyring (Windows DPAPI / Linux keyring) so the password is not asked again here.
+const rememberKey = async (meta, key) => { meta.remember = await encSys(key.toString('base64')); };
+let vaultBusy = false; // one change at a time
+const vaultOp = fn => serial(async (...a) => { if (vaultBusy) return { ok: false, error: 'Another change is still running' }; vaultBusy = true; try { return await fn(...a); } catch (e) { return { ok: false, error: String(e.message || e) }; } finally { vaultBusy = false; } });
+const slow = async () => { await new Promise(r => setTimeout(r, 700)); return vaultFail; }; // a wrong guess costs time
+ipcMain.handle('vault:status', () => vaultStatus());
+ipcMain.handle('vault:enable', vaultOp(async (_e, pw, remember) => {
+  if (vaultOn()) return { ok: false, error: 'An encryption password is already set' };
+  if (remember && !keyringOk()) return { ok: false, error: 'This computer has no system keyring, so the password cannot be remembered here' };
+  const v = await VAULT.create(pw), list = readSessions();
+  const sealedList = await reseal(list, async plain => VAULT.seal(v.key, plain)); // read with the keyring first, seal with the new key
+  if (remember) await rememberKey(v.meta, v.key);
+  writeJson('vault.json', v.meta); vaultMetaCache = v.meta; vaultKey = v.key; // vault first: a half-finished run still opens, old entries are read with the keyring
+  writeJson('sessions.json', sealedList);
+  return { ok: true, ...vaultStatus() };
+}));
+ipcMain.handle('vault:unlock', async (_e, pw, remember) => {
+  if (!vaultOn()) return { ok: true, ...vaultStatus() };
+  const k = await VAULT.unlock(vaultMeta(), pw); if (!k) return slow();
+  vaultKey = k;
+  if (remember && keyringOk() && !vaultMeta().remember) { const m = { ...vaultMeta() }; await rememberKey(m, k); writeJson('vault.json', m); vaultMetaCache = m; }
+  return { ok: true, ...vaultStatus() };
+});
+ipcMain.handle('vault:lock', () => { if (vaultOn()) vaultKey = null; return vaultStatus(); });
+ipcMain.handle('vault:remember', vaultOp(async (_e, on) => {
+  if (!vaultOn() || !vaultKey) return { ok: false, error: 'Unlock first' };
+  const m = { ...vaultMeta() };
+  if (on) { if (!keyringOk()) return { ok: false, error: 'This computer has no system keyring, so the password cannot be remembered here' }; await rememberKey(m, vaultKey); } else delete m.remember;
+  writeJson('vault.json', m); vaultMetaCache = m; return { ok: true, ...vaultStatus() };
+}));
+ipcMain.handle('vault:change', vaultOp(async (_e, oldPw, newPw) => {
+  if (!vaultOn()) return { ok: false, error: 'No encryption password is set' };
+  const oldKey = await VAULT.unlock(vaultMeta(), oldPw); if (!oldKey) return slow();
+  const wasRemembered = !!vaultMeta().remember;
+  vaultKey = oldKey; const nv = await VAULT.create(newPw), list = readSessions();
+  await reseal(list, async plain => VAULT.seal(nv.key, plain));
+  if (wasRemembered && keyringOk()) await rememberKey(nv.meta, nv.key);
+  const bak = userFile('sessions.json') + '.pre-change'; try { fs.copyFileSync(userFile('sessions.json'), bak); } catch {} // safety copy until both files are written
+  writeJson('sessions.json', list); writeJson('vault.json', nv.meta); vaultMetaCache = nv.meta; vaultKey = nv.key;
+  try { fs.unlinkSync(bak); } catch {}
+  return { ok: true, ...vaultStatus() };
+}));
+ipcMain.handle('vault:disable', vaultOp(async (_e, pw) => {
+  if (!vaultOn()) return { ok: false, error: 'No encryption password is set' };
+  const k = await VAULT.unlock(vaultMeta(), pw); if (!k) return slow();
+  vaultKey = k; const list = readSessions();
+  await reseal(list, plain => encSys(plain)); // back to the system keyring
+  writeJson('sessions.json', list);
+  try { fs.unlinkSync(userFile('vault.json')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  vaultMetaCache = null; vaultKey = null;
+  return { ok: true, ...vaultStatus() };
+}));
+// At start: when the password was remembered on this computer, the key comes back from the system keyring.
+const autoUnlock = async () => {
+  try { const m = vaultMeta(); if (!m || !m.remember) return; const k = Buffer.from(await dec(m.remember), 'base64'); if (k.length === 32 && VAULT.verify(m, k)) vaultKey = k; } catch {}
+};
 
 ipcMain.handle('clip:read', () => clipboard.readText());
 ipcMain.on('clip:write', (_e, t) => clipboard.writeText(t));
