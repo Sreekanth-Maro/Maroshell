@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.6.2
+**VNC clipboard now works both ways, automatically.**
+
+- **Copy on your PC, paste in the remote desktop.** Before, MaroShell only sent your clipboard to the VNC server when you pressed the toolbar Paste button, so a plain Ctrl+V inside the remote desktop pasted whatever the remote already had. Your clipboard is now handed to the remote when you connect, about every half second while the tab is in use, and the moment you switch back to MaroShell after copying in another program.
+- Copy in the remote desktop, paste on your PC already worked and still does. The two directions no longer echo each other, and accented and non-Latin text (for example `café ✓ 日本`) arrives intact on servers that support it.
+- Tested against a TigerVNC server in both directions (`tools/qa/vnc-clip-test.js`).
+- **RDP clipboard is unchanged.** The Windows RDP control already redirects the clipboard (and FreeRDP on Linux already runs with `+clipboard`). If copy and paste still fails on a Windows host, check there that `rdpclip.exe` is running and that policy does not disable clipboard redirection (`fDisableClip` under `HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp`).
+
+**Testing tools**
+- New endurance (soak) harness, `tools/qa/soak.js`, with a runner for a real server, `tools/qa/run-soak-real.ps1`: runs one session type for hours, samples CPU, RAM, threads and handles every minute, logs every disconnect and failure, and checks file-transfer checksums. The password is asked for at run time and never written down.
+
 ## 2.6.1
 **A full end-to-end quality pass on Windows and Linux: 38 bugs and weak spots fixed.** Every feature was driven through the real app against real SSH, jump-host, FTP, S3, Telnet and VNC servers (about 400 automated checks per platform), and the code was reviewed from three independent angles.
 

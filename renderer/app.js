@@ -42,7 +42,7 @@ function copySel() { const t = activeId && tabs.get(activeId); const s = t && t.
 async function pasteClip() {
   const t = activeId && tabs.get(activeId); if (!t) return;
   const text = await api.clip.read(); if (!text) return;
-  if (t.rfb) { t.rfb.clipboardPasteFrom(text); setStatus('Pasted to remote'); return; }
+  if (t.rfb) { t.vncClip = text; t.rfb.clipboardPasteFrom(text); setStatus('Sent your clipboard to the remote'); return; }
   if (t.cfg.type === 'rdp') { setStatus('RDP shares your clipboard: copy here, then press Ctrl+V inside the remote desktop'); return; }
   if (t.term) { t.term.paste(text); t.term.focus(); }
 }
@@ -460,14 +460,24 @@ async function connectVnc(t) {
     const rfb = new RFB(box, `ws://127.0.0.1:${o.port}/${o.token}`, { credentials: { password: cfg.password || '' } });
     rfb.scaleViewport = true; rfb.resizeSession = false; rfb.background = '#000';
     t.rfb = rfb;
-    rfb.addEventListener('connect', () => { leafState(t, 'live'); setStatus(`VNC connected: ${cfg.name || cfg.host}`); rfb.focus(); });
-    rfb.addEventListener('disconnect', e => { t.rfbDown = true; if (!tabs.has(t.id)) return; leafState(t, 'dead'); if (!t.rfb) return; msg(e.detail.clean ? 'VNC session closed. Right-click the pane header to reconnect.' : 'VNC connection lost / refused (wrong password or server unreachable).', e.detail.clean ? '#ffd166' : '#ff4d6d'); });
+    // Clipboard, both ways and automatic (a VNC server only learns about your clipboard when the client sends it, so a plain Ctrl+V
+    // in the remote desktop used to paste whatever the REMOTE had). t.vncClip = the text last exchanged, so nothing is echoed back.
+    const pushClip = async () => {
+      if (t.rfbDown || !tabs.has(t.id)) return clearInterval(t.clipTimer);
+      let s; try { s = await api.clip.read(); } catch { return; }
+      if (typeof s === 'string' && s && s !== t.vncClip) { t.vncClip = s; try { rfb.clipboardPasteFrom(s); } catch {} }
+    };
+    t.pushClip = pushClip;
+    rfb.addEventListener('connect', () => { leafState(t, 'live'); setStatus(`VNC connected: ${cfg.name || cfg.host}`); rfb.focus(); pushClip(); clearInterval(t.clipTimer); t.clipTimer = setInterval(() => { if (document.hasFocus() && activeId === t.id) pushClip(); }, 600); });
+    rfb.addEventListener('disconnect', e => { t.rfbDown = true; clearInterval(t.clipTimer); if (!tabs.has(t.id)) return; leafState(t, 'dead'); if (!t.rfb) return; msg(e.detail.clean ? 'VNC session closed. Right-click the pane header to reconnect.' : 'VNC connection lost / refused (wrong password or server unreachable).', e.detail.clean ? '#ffd166' : '#ff4d6d'); });
     rfb.addEventListener('credentialsrequired', async () => { const p = await ask('VNC password:', '', true); p ? rfb.sendCredentials({ password: p }) : rfb.disconnect(); });
-    rfb.addEventListener('clipboard', e => { api.clip.write(e.detail.text); setStatus('Remote clipboard copied'); });
+    rfb.addEventListener('clipboard', e => { t.vncClip = e.detail.text; api.clip.write(e.detail.text); setStatus('Remote clipboard copied'); });
     t.el.querySelector('.lhead').addEventListener('contextmenu', e => { e.preventDefault(); menu(e, [['Send Ctrl+Alt+Del', () => rfb.sendCtrlAltDel()], ['Reconnect', () => reconnect(t)], ['Close pane', () => closeLeaf(t)]]); }, true);
   } catch (e) { msg('VNC client error: ' + e.message); leafState(t, 'dead'); }
 }
 
+// switching back to MaroShell after copying in another program: hand the new clipboard to the remote desktop straight away
+window.addEventListener('focus', () => { const t = activeId && tabs.get(activeId); if (t && t.pushClip && !t.rfbDown) t.pushClip(); });
 function reconnect(t) { connect(t.cfg, null, t); } // same place in the layout, same tab
 function closeLeaf(t, keepWs) {
   if (!tabs.has(t.id)) return;

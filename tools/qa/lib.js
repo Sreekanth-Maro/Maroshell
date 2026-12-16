@@ -44,7 +44,7 @@ class Page {
 class App {
   constructor(exe, args = [], opts = {}) { this.exe = exe; this.args = args; this.opts = opts; this.problems = []; this.pages = new Map(); }
   async start(profileDir) {
-    this.port = 9000 + Math.floor(Math.random() * 900);
+    this.port = 9000 + ((process.pid + Math.floor(Math.random() * 900)) % 900);
     this.prof = profileDir || fs.mkdtempSync(path.join(os.tmpdir(), 'maro-qa-'));
     if (!fs.existsSync(path.join(this.prof, 'sessions.json'))) fs.writeFileSync(path.join(this.prof, 'sessions.json'), '[]');
     this.exited = false; this.exitCode = null;
