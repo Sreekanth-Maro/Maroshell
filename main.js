@@ -515,26 +515,40 @@ app.on('before-quit', () => { for (const id of [...extMons.keys()]) stopExt(id);
 
 // ---------- "Follow terminal folder": find the working directory of this tab's login shell on the server ----------
 // The shell is started with the marker env var LC_MARO=<tabId> (sent through the SSH env request; OpenSSH servers accept LC_* by default).
-// A short read-only command then finds the session-leader process carrying that marker in /proc and reads its cwd. Linux servers only.
-function cwdCmd(tabId) {
+// A short read-only command then finds the session-leader process carrying that marker in /proc and reads its cwd; if the server did not accept
+// the variable it finds the shell through its parent sshd process instead. Linux servers only.
+function cwdCmd(tabId, pid) {
+  // Once the shell's pid is known, each check is one readlink (a few milliseconds, whatever the number of processes on the server).
+  if (pid) return 'readlink /proc/' + pid + '/cwd 2>/dev/null';
+  // Finding the shell, printing "<pid> <folder>": 1) by the marker variable (servers that accept LC_*); 2) with no server setting: every tab
+  // is its own SSH connection, so its login shell is the session leader with a terminal among the children of the same sshd process as this
+  // command ($PPID); 3) the same without ps, by reading /proc one process at a time (slow on a busy server).
   return 'for p in $(grep -l -a -e "LC_MARO=' + tabId + '" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3); do ' +
-    's=$(sed "s/.*) //" /proc/$p/stat 2>/dev/null | awk \'{print $4}\'); [ "$s" = "$p" ] && { readlink /proc/$p/cwd; break; }; done';
+    's=$(sed "s/.*) //" /proc/$p/stat 2>/dev/null | awk \'{print $4}\'); [ "$s" = "$p" ] && { echo "$p $(readlink /proc/$p/cwd)"; exit; }; done; ' +
+    'q=$PPID; for p in $(ps -o pid= -o sid= -o tty= --ppid $q 2>/dev/null | awk \'$1==$2 && $3!="?" {print $1}\'); do [ "$p" = "$$" ] && continue; echo "$p $(readlink /proc/$p/cwd)"; exit; done; ' +
+    'for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$$" ] && continue; set -- $(sed "s/.*) //" $d/stat 2>/dev/null); ' +
+    '[ "$2" = "$q" ] && [ "$4" = "$p" ] && [ "${5:-0}" != 0 ] && { echo "$p $(readlink $d/cwd)"; exit; }; done';
 }
 function startCwd(entry, tabId) {
   if (entry.cwdTimer || !/^\w+$/.test(tabId)) return;
-  let busy = false, last = null;
+  let busy = false, last = null, pid = null;
   const tick = () => {
     if (busy || !entry.cwdTimer) return; busy = true; let out = '', done = false; const fin = () => { if (!done) { done = true; busy = false; } };
     try {
-      entry.client.exec(cwdCmd(tabId), (err, ch) => {
+      entry.client.exec(cwdCmd(tabId, pid), (err, ch) => {
         if (err) return fin();
         ch.on('data', d => { if (out.length < 4096) out += d; }); ch.stderr.on('data', () => {});
-        ch.on('close', () => { fin(); const p = out.trim().split('\n')[0]; if (p && p[0] === '/' && p !== last) { last = p; send('cwd:data', tabId, p); } });
+        ch.on('close', () => {
+          fin(); let p = out.trim().split('\n')[0];
+          if (!pid) { const m = /^(\d+) (.*)$/.exec(p); if (m) { pid = m[1]; p = m[2]; } else p = ''; } // learn the shell's pid once
+          else if (!p) pid = null; // the shell is gone or the pid was reused: look it up again
+          if (p && p[0] === '/' && p !== last) { last = p; send('cwd:data', tabId, p); }
+        });
       });
     } catch { fin(); }
     setTimeout(fin, 6000);
   };
-  entry.cwdTimer = setInterval(tick, 1500); tick();
+  entry.cwdTimer = setInterval(tick, 700); tick();
 }
 function stopCwd(entry) { if (entry.cwdTimer) { clearInterval(entry.cwdTimer); entry.cwdTimer = null; } }
 ipcMain.on('cwd:set', (_e, id, on) => { const c = conns.get(id); if (c && c.kind === 'ssh') on ? startCwd(c, id) : stopCwd(c); });

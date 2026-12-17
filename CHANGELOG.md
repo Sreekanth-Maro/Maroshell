@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.7.2
+**"Follow terminal folder" now works on servers that do not accept the marker variable, and the file panel refreshes by itself.**
+
+- **Automatic refresh.** The file panel of an SSH tab re-reads the open folder every 2 seconds, so a file created or deleted in the terminal (or by a program on the server) appears or disappears on its own, without pressing Refresh. It redraws only when something changed, keeps your selection and scroll position, stays quiet on errors, and does nothing while the panel is folded away, on a tab that is not shown, or during a drag. A folder you opened by hand is never replaced by a refresh. Tested in `tools/qa/autorefresh-test.js` (13 checks: new file about 1 s, new folder, deletion, size change, selection kept, no redraw when unchanged, folded panel left alone).
+
+- The file panel used to follow the terminal only when the server's SSH daemon accepted a marker variable (`LC_*`, the OpenSSH default on Ubuntu/Debian). On servers that do not (for example an `sshd_config` without `AcceptEnv LC_*`, or many Red Hat style defaults) the panel stayed in the home folder and you had to move it by hand.
+- It now falls back to finding the tab's shell through its parent sshd process, which needs no setting on the server and types nothing into your terminal. Each tab is its own SSH connection, so several tabs on the same server each follow their own folder. The marker method is still tried first.
+- **Works after `su -` / `sudo -i` (root shell).** The login user cannot read a root shell's folder on the server, so the panel used to stay where it was once you became root. It now also follows the prompt title the root shell sets (`root@host: /etc`). Only another user on the same machine is followed; a title from another machine (an `ssh` started inside the terminal) or a title that is not `user@host: folder` is ignored, and when you leave the root shell the normal check takes over again. The panel itself is still logged in as the login user, so root-only folders such as `/root` cannot be listed: the refusal is shown ("SFTP: Permission denied") and the panel stays where it was. Tested with `su -` in `tools/qa/rootfollow-test.js` (10 checks); `sudo -i` uses the same title but was not run.
+- **Fast:** the shell is looked up once, then each check is a single `readlink` (about 8 ms instead of up to seconds on a server with many processes), and the panel is polled every 0.7 s instead of 1.5 s, so it follows a `cd` in well under a second. Without `ps` on the server it falls back to reading `/proc` one process at a time (slower on busy servers).
+- Linux servers only (it reads `/proc`); other server types follow only if the shell announces its folder with the standard OSC 7 sequence, as before.
+- Timed and tested against OpenSSH servers, one with and one without `AcceptEnv`: the old check found nothing on the second, the new one returns the right folder after each `cd`, and three tabs on one server each report their own folder.
+
 ## 2.7.1
 **After an update the new version now opens by itself, and hidden errors are logged instead of opening Electron's "A JavaScript error occurred in the main process" box.**
 

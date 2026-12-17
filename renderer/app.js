@@ -321,6 +321,7 @@ async function connect(cfg, splitDir, replaceLeaf) {
   const termEl = el.querySelector('.term'); termEl.style.background = TERM_THEME.background;
   term.open(termEl); setFocus(t);
 
+  term.onTitleChange(title => followTitle(t, title));
   term.parser.registerOscHandler(7, data => { try { const u = new URL(data); if (u.protocol === 'file:') followTo(t, decodeURIComponent(u.pathname)); } catch {} return true; });
   term.onData(d => {
     if (t.arBusy && !t.live) { t.arCancel = true; return; } // any key cancels a pending auto-reconnect
@@ -563,6 +564,18 @@ function setFollow(on) {
 const isTermReply = d => /^\x1b\[[?>]?[\d;]*c$|^\x1b\[\d+;\d+R$|^\x1b\](?:4|10|11|12|104);[^\x07\x1b]*(?:\x07|\x1b\\)$|^\x1b\[\??[\d;]+\$y$|^\x1b\[[IO]$|^\x1bP[^]*\x1b\\$/.test(d);
 function followTo(t, p) { if (!followOn || !t || !t.sftpEl || !t.live || (t.cfg.type || 'ssh') !== 'ssh' || p === t.cwd) return; sftpGo(t, p); } // only SSH sessions have a file browser to follow
 api.cwd.onData((id, p) => followTo(tabs.get(id), p));
+// After "su -" / "sudo -i" the login user cannot read the root shell's folder on the server (another user's /proc), but that shell's prompt title
+// says it ("root@host: /etc"). Used only for another user on the same machine; titles from other machines (ssh from inside the terminal) are ignored.
+function followTitle(t, title) {
+  const m = /^([\w.-]+)@([^:\s]+):\s*(\S.*)$/.exec(String(title).trim()); if (!m || !t || !followOn || (t.cfg.type || 'ssh') !== 'ssh') return;
+  const host = m[2].split('.')[0];
+  if (m[1] === t.cfg.username) { // back to the login user: the server-side check takes over again, and starts from scratch
+    t.promptHost = host; if (t.asOther) { t.asOther = false; api.cwd.set(t.id, false); api.cwd.set(t.id, true); } return; }
+  if (!t.promptHost || host !== t.promptHost) return;
+  let p = m[3]; if (p === '~' || p.startsWith('~/')) { if (m[1] !== 'root') return; p = '/root' + p.slice(1); }
+  if (p[0] !== '/') return;
+  t.asOther = true; followTo(t, p);
+}
 // ---------- terminal colour palettes + syntax highlighting ----------
 // ---------- built-in terminal palette + always-on syntax highlighting ----------
 const TERM_THEME = { ...MaroThemes.current().scheme.term }; // the chosen terminal colour scheme (Settings > Appearance); the original is MaroShell Black / Neon
@@ -734,12 +747,19 @@ function report(r, verb, t) {
   if (r.data && r.data.canceled) return;
   setStatus(`${verb} ${r.data?.count ?? ''} item(s)`.trim()); if (t) sftpGo(t, t.cwd);
 }
-async function sftpGo(t, dir) {
-  const seq = t.goSeq = (t.goSeq || 0) + 1;
+// auto = the quiet background refresh: it never shows errors, never starts a new navigation, redraws only when the folder really changed,
+// and keeps the selection and the scroll position
+async function sftpGo(t, dir, auto) {
+  const seq = auto ? t.goSeq || 0 : (t.goSeq = (t.goSeq || 0) + 1);
+  if (!auto) t.listing = seq;
   const r = await api.sftp.list(t.id, dir);
+  if (!auto && t.listing === seq) t.listing = 0;
   if (seq !== t.goSeq || !tabs.has(t.id)) return; // a newer listing was requested meanwhile
-  if (!r.ok) return setStatus('SFTP: ' + r.error);
-  t.cwd = r.data.path; t.sel = [];
+  if (!r.ok) return auto ? undefined : setStatus('SFTP: ' + r.error);
+  const sig = JSON.stringify(r.data.items.map(i => [i.name, i.dir ? 1 : 0, i.size, i.mtime || 0]));
+  if (auto && (r.data.path !== t.cwd || sig === t.sig)) return;
+  const keep = auto ? new Set(t.sel.map(s => s.path)) : null, top = auto ? t.sftpEl.querySelector('.files').scrollTop : 0;
+  t.sig = sig; t.cwd = r.data.path; t.sel = [];
   t.sftpEl.querySelector('.path').value = t.cwd;
   const files = t.sftpEl.querySelector('.files'); files.innerHTML = '';
   for (const it of r.data.items) {
@@ -760,8 +780,20 @@ async function sftpGo(t, dir) {
         ['Delete', async () => { if (confirm('Delete ' + rec.name + '?')) report(await api.sftp.del(t.id, rec.path, rec.dir), 'Deleted', t); }],
         ['Copy path', () => api.clip.write(rec.path)]]); };
     files.appendChild(row);
+    if (keep && keep.has(rec.path)) { row.classList.add('sel'); t.sel.push(rec); }
   }
+  if (auto) files.scrollTop = top;
 }
+// every 2 s, re-read the folder shown in each visible SSH file panel, so files created or deleted elsewhere (in the terminal, by a program) appear on their own
+setInterval(() => {
+  if (document.hidden) return;
+  for (const t of tabs.values()) {
+    if ((t.cfg.type || 'ssh') !== 'ssh' || !t.live || !t.sftpEl || t.cwd === '.' || t.listing || t.autoBusy) continue;
+    if (t.sftpEl.classList.contains('collapsed') || !t.sftpEl.offsetParent) continue; // folded away or on a tab that is not shown
+    if (t.sftpEl.querySelector('.files').classList.contains('drop')) continue; // a drag is in progress
+    t.autoBusy = true; sftpGo(t, t.cwd, true).catch(() => {}).finally(() => { t.autoBusy = false; });
+  }
+}, 2000);
 
 // ---------- toolbar / shortcuts ----------
 $('btnEdit').onclick = () => api.edit.openWindow();
