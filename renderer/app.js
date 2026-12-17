@@ -793,6 +793,7 @@ document.addEventListener('keydown', e => {
 });
 window.addEventListener('resize', () => { for (const t of tabs.values()) try { t.fit?.fit(); } catch {} });
 startup();
+api.onAppError(() => setStatus('An internal error was logged. MaroShell keeps running; Settings > Show error log has the details.'));
 window.api.version().then(v => { $('sver').textContent = 'v' + v; });
 // ---------- updates: title-bar badge + "About & updates" dialog (no status-bar banner) ----------
 const upd = { state: 'idle', info: null, checkedAt: null, error: '', pct: 0 };
@@ -858,6 +859,7 @@ $('btnSettings').onclick = () => {
     ['🔑 Encryption password…', openVault],
     ...(vaultOn && !vaultLocked ? [['🔒 Lock saved passwords now', lockNow]] : []),
     ['Open log folder', () => api.log.openFolder()],
+    ['Show error log (for bug reports)', () => api.showErrorLog().then(r => { if (r && r.ok && !r.exists) setStatus('No errors have been logged'); })],
     ['About MaroShell…', openUpd]
   ]);
 };

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.1
+**After an update the new version now opens by itself, and hidden errors are logged instead of opening Electron's "A JavaScript error occurred in the main process" box.**
+
+- **Update restart:** the installer starts the new MaroShell while the old copy may still be shutting down. The new copy used to find the old one still holding the single-instance lock and quit silently, so nothing opened after the update. A copy started by the installer (`--updated`) now waits for the old one to finish (up to 30 seconds) and then opens. A normal second start still hands over to the running copy and quits, as before.
+- An error that nothing else catches in MaroShell's main program is now written to `maroshell-errors.log` in your data folder (`%APPDATA%\maroshell\` on Windows, `~/.config/maroshell/` on Linux), with the time, version, platform and the full stack trace. The app keeps running and the status bar says that an internal error was logged. The file is kept small (one older copy, `.old`). Crashes of a helper or window process are logged there too.
+- If MaroShell cannot start at all, it now shows one clear message with where the details are and exits, instead of leaving nothing on screen.
+- **Settings > Show error log (for bug reports)** opens the folder with that file.
+- Added after a one-off error box was seen right after an update; its cause is not yet known, and this makes the next occurrence readable.
+- Tested with `tools/qa/relaunch-test.js` (6 checks: a normal second start quits, an `--updated` start waits and opens once the old copy is gone, and gives up after 30 seconds) and `tools/qa/errlog-test.js` (12 checks: an uncaught error and an unhandled rejection are logged and the app keeps working, no log on a normal run, the log stays small, a start-up error ends the app with a log entry). The "no box" part is Electron's documented behaviour when a handler exists; it was not checked by screenshot.
+
 ## 2.7.0
 **Optional master password for saved secrets, and themes with their own terminal colours.**
 

@@ -23,6 +23,22 @@ if (IS_LINUX && process.env.DISPLAY && process.env.MARO_FORCE_X11) app.commandLi
 const ON_X11 = () => !!process.env.DISPLAY && (!!process.env.MARO_FORCE_X11 || (!process.env.WAYLAND_DISPLAY && process.env.XDG_SESSION_TYPE !== 'wayland'));
 
 let win;
+// Errors nothing else caught. Without a handler Electron opens its "A JavaScript error occurred in the main process" box, which says little and
+// stops what you were doing. They are written to maroshell-errors.log in the data folder instead (so they can be reported) and the app keeps running.
+const errLogFile = () => path.join(app.getPath('userData'), 'maroshell-errors.log');
+const errText = e => String((e && (e.stack || e.message)) || e).slice(0, 4000);
+function logMainError(kind, e) {
+  try {
+    const f = errLogFile(); fs.mkdirSync(path.dirname(f), { recursive: true });
+    try { if (fs.statSync(f).size > 512 * 1024) fs.renameSync(f, f + '.old'); } catch {} // keep the file small: one older copy
+    fs.appendFileSync(f, `${new Date().toISOString()}  ${kind}  MaroShell ${app.getVersion()}  ${process.platform}\n${errText(e)}\n\n`);
+  } catch {}
+  try { if (win && !win.isDestroyed()) win.webContents.send('app:error', kind); } catch {}
+}
+process.on('uncaughtException', e => logMainError('uncaughtException', e));
+process.on('unhandledRejection', e => logMainError('unhandledRejection', e));
+app.on('render-process-gone', (_e, _wc, d) => logMainError('render-process-gone', `reason: ${d && d.reason}, exit code: ${d && d.exitCode}`));
+app.on('child-process-gone', (_e, d) => logMainError('child-process-gone', `${d && d.type}: ${d && d.reason}, exit code: ${d && d.exitCode}`));
 const conns = new Map(); // tabId -> { kind, write(buf), resize(c,r), close(), sftp?, client? }
 const userFile = n => path.join(app.getPath('userData'), n);
 
@@ -60,10 +76,21 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) app.quit();
-else {
+if (!gotLock && !process.argv.includes('--updated')) app.quit();
+else if (!gotLock) { // started by the installer after an update while the old copy is still shutting down: wait for it, do not quit silently (that left no app open)
+  const t0 = Date.now(), iv = setInterval(() => { if (app.requestSingleInstanceLock()) { clearInterval(iv); bootApp(); } else if (Date.now() - t0 > 30000) { clearInterval(iv); app.quit(); } }, 400);
+} else bootApp();
+function bootApp() {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.whenReady().then(async () => { migrateOldData(); await autoUnlock(); createWindow(); cleanOldInstallers(); });
+  app.whenReady().then(async () => {
+    if (process.env.MARO_TEST_MAIN_ERROR === 'startup') throw new Error('test: error while starting');
+    migrateOldData(); await autoUnlock(); createWindow(); cleanOldInstallers();
+    if (process.env.MARO_TEST_MAIN_ERROR === '1') { setTimeout(() => { throw new Error('test: uncaught error'); }, 1500); setTimeout(() => { Promise.reject(new Error('test: unhandled rejection')); }, 2000); }
+  }).catch(e => { // the app could not start at all: say so once, with where the details are, instead of leaving nothing on screen
+    logMainError('startup', e);
+    if (!process.env.MARO_TEST_MAIN_ERROR) dialog.showErrorBox('MaroShell could not start', `${String((e && e.message) || e).slice(0, 300)}\n\nDetails were written to:\n${errLogFile()}`);
+    app.exit(1);
+  });
 }
 app.on('window-all-closed', () => { for (const c of conns.values()) try { c.close(); } catch {} app.quit(); });
 
@@ -572,6 +599,7 @@ ipcMain.handle('log:start', (_e, id, name) => {
 });
 ipcMain.on('log:append', (_e, id, text) => { const l = logs.get(id); if (l && typeof text === 'string') l.stream.write(text); });
 ipcMain.on('log:stop', (_e, id) => { const l = logs.get(id); if (l) { logs.delete(id); try { l.stream.end(); } catch {} } });
+ipcMain.handle('errlog:show', () => { try { const f = errLogFile(); if (fs.existsSync(f)) shell.showItemInFolder(f); else shell.openPath(app.getPath('userData')); return { ok: true, exists: fs.existsSync(f) }; } catch (e) { return { ok: false, error: e.message }; } });
 ipcMain.handle('log:openFolder', async () => { try { fs.mkdirSync(logDir(), { recursive: true }); await shell.openPath(logDir()); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } });
 app.on('before-quit', () => { for (const [id] of [...logs]) { const l = logs.get(id); logs.delete(id); try { l.stream.end(); } catch {} } });
 

@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('api', {
   mon: { start: (id, cfg) => ipcRenderer.send('mon:start', id, cfg), stop: id => ipcRenderer.send('mon:stop', id), set: (id, on) => ipcRenderer.send('mon:set', id, !!on), onData: cb => on('mon:data', cb) },
   openLink: u => inv('link:open', u),
   update: { check: () => inv('update:check'), open: u => inv('update:open', u), install: () => inv('update:install'), onProgress: cb => on('update:progress', cb) },
+  onAppError: cb => on('app:error', cb), showErrorLog: () => inv('errlog:show'),
   log: { start: (id, name) => inv('log:start', id, name), append: (id, t) => ipcRenderer.send('log:append', id, t), stop: id => ipcRenderer.send('log:stop', id), openFolder: () => inv('log:openFolder') },
   serialList: () => inv('serial:list'),
   vncOpen: (h, p) => inv('vnc:open', h, p),
