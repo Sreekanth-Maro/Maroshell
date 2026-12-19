@@ -154,7 +154,7 @@ function openDlgNow(s) {
   $('f_user').value = s?.username || ''; $('f_auth').value = s?.authType || 'password';
   $('f_pass').value = s?.password || ''; $('f_key').value = s?.keyPath || ''; $('f_phrase').value = s?.passphrase || ''; $('f_cmd').value = s?.startup || '';
   $('f_tun').value = (s?.tunnels || []).map(t => `${t.lport}:${t.rhost}:${t.rport}`).join('\n');
-  $('f_log').checked = !!s?.log; fillJump(); $('f_jump').value = s?.jump || ''; $('f_autorc').checked = s?.autoReconnect !== false; $('f_distro').value = s?.distro || ''; $('f_bucket').value = s?.bucket || ''; $('f_region').value = s?.region || ''; $('f_endpoint').value = s?.endpoint || ''; $('f_ftps').value = s?.ftps ? '1' : '';
+  $('f_log').checked = !!s?.log; $('f_x11').checked = !!s?.x11; $('f_x11d').value = s?.x11Display || ''; $('g_x11d').classList.toggle('hidden', !s?.x11); fillJump(); $('f_jump').value = s?.jump || ''; $('f_autorc').checked = s?.autoReconnect !== false; $('f_distro').value = s?.distro || ''; $('f_bucket').value = s?.bucket || ''; $('f_region').value = s?.region || ''; $('f_endpoint').value = s?.endpoint || ''; $('f_ftps').value = s?.ftps ? '1' : '';
   dlgType = s?.type || 'ssh'; $('f_port').value = s?.port || DEFPORT[dlgType] || 22; refreshDlg(); if (dlgType === 'serial') setType('serial');
   $('dlgErr').classList.add('hidden'); $('modal').classList.remove('hidden'); $('f_host').focus();
 }
@@ -164,6 +164,7 @@ function readDlg() {
   return { id: editing?.id, type: dlgType, folder: $('f_folder').value.trim(), name: $('f_name').value.trim() || (dlgType === 'local' ? 'Local shell' : dlgType === 's3' ? 'S3 ' + ($('f_bucket').value.trim() || 'buckets') : dlgType === 'wsl' ? 'WSL ' + ($('f_distro').value.trim() || 'default') : host), distro: $('f_distro').value.trim(), bucket: $('f_bucket').value.trim(), region: $('f_region').value.trim(), endpoint: $('f_endpoint').value.trim(), ftps: !!$('f_ftps').value,
     host, port: $('f_port').value.trim() === '' ? (DEFPORT[dlgType] || 22) : Number($('f_port').value), username: $('f_user').value.trim(), authType: $('f_auth').value,
     log: dlgType === 'ssh' && $('f_log').checked ? true : undefined,
+    x11: dlgType === 'ssh' && $('f_x11').checked ? true : undefined, x11Display: dlgType === 'ssh' && $('f_x11').checked ? ($('f_x11d').value.trim() || undefined) : undefined,
     jump: dlgType === 'ssh' ? ($('f_jump').value || undefined) : undefined, autoReconnect: dlgType === 'ssh' ? $('f_autorc').checked : undefined,
     password: $('f_pass').value, keyPath: $('f_key').value, passphrase: $('f_phrase').value, startup: $('f_cmd').value, tunnels, tunnelErr };
 }
@@ -177,6 +178,7 @@ const dlgProblem = s => {
 const valid = s => { const p = dlgProblem(s); delete s.tunnelErr; const e = $('dlgErr'); e.textContent = p; e.classList.toggle('hidden', !p); if (p) setStatus(p); return !p; };
 $('typeBar').onclick = e => { if (e.target.dataset.t) setType(e.target.dataset.t); };
 $('f_auth').onchange = refreshDlg;
+$('f_x11').onchange = () => $('g_x11d').classList.toggle('hidden', !$('f_x11').checked);
 $('f_browse').onclick = async () => { const p = await api.pickKey(); if (p) $('f_key').value = p; };
 $('dlgCancel').onclick = () => $('modal').classList.add('hidden');
 async function saveDlg() {

@@ -91,7 +91,7 @@ The bar for RDP reads the remote Windows machine over WMI/WinRM with the saved R
 
 ## Known limitations
 
-- **X11 forwarding / built-in X server** is not included (WSL GUI apps work through WSLg).
+- **X11 forwarding** (`ssh -X` style, a checkbox on SSH sessions) needs an X server on your computer: the desktop's own on Linux, or one you install on Windows (VcXsrv, X410, Xming). MaroShell has no X server of its own. WSL GUI apps work through WSLg.
 - **Mosh** needs `mosh` installed: inside your WSL distribution on Windows, on the machine itself on Linux.
 - **RDP** uses Windows' built-in RDP client control (`mstscax.dll`) hosted by a small helper, `rdphost.exe`, which is drawn as a borderless window over the tab. It is hidden automatically while a menu or dialog is open. Inside it, use Windows' own shortcuts (e.g. `Ctrl+Alt+End` for Ctrl+Alt+Del).
 - S3: folders cannot be renamed; deleting a whole bucket is intentionally unsupported.

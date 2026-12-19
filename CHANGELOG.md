@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.8.0
+**X11 forwarding.**
+
+- **X11 forwarding for SSH sessions** (like `ssh -X`): tick *X11 forwarding* in the session dialog, then graphical programs started on the server (xclock, gedit ...) open on your computer. Linux uses the desktop's own X server; Windows needs one you run yourself (VcXsrv, X410, Xming) on `127.0.0.1:0`, or any display you type in the optional *Local X display* box. MaroShell has no X server of its own.
+- The server only gets a throw-away cookie; MaroShell swaps in your real one, and refuses connections that do not carry the throw-away cookie. If the server refuses X11 or your X server is not running, the terminal says so and the session carries on.
+- Imported session files can no longer switch X11 forwarding on unasked.
+- Tested: `tools/test-x11.js` (14 checks, in `npm test`) against an ssh2 server, and the real app on Windows (TCP X server, explicit Xauthority, wrong cookie refused) and on Ubuntu 24.04 (Unix-socket X server, default `~/.Xauthority`) against OpenSSH with `xclock`/`xlogo`/`xdpyinfo`. Not tried with VcXsrv/X410, a Wayland session, or the packaged AppImage/.deb.
+
 ## 2.7.3
 **Security hardening: signed updates, confirmation of new SSH servers, encrypted macros, safer FTP and auto-reconnect.**
 

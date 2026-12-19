@@ -13,6 +13,7 @@ const { WebSocketServer } = require('ws');
 const P = require('./platform');
 const SIO = require('./sessionsio');
 const VAULT = require('./vault');
+const X11 = require('./x11');
 const { IS_WIN, IS_LINUX } = P;
 
 // AppImage: the chrome-sandbox helper cannot be setuid inside the image, so Chromium's sandbox is unavailable there (same as every Electron AppImage).
@@ -671,8 +672,20 @@ function connectSsh(tabId, cfg, resolve) {
   const fail = msg => { if (!done) { done = true; if (conns.get(tabId) === entry) conns.delete(tabId); try { client.end(); } catch {} entry.jumps.forEach(j => { try { j.end(); } catch {} }); resolve({ ok: false, error: msg }); } };
 
   client.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => cfg.password || '')));
+  // X11 forwarding (optional per session): the server gets a throw-away cookie; connections it opens back are joined to the X server on this computer
+  let x11 = null;
+  if (cfg.x11) {
+    const disp = X11.parseDisplay(cfg.x11Display || (IS_WIN ? '' : process.env.DISPLAY), IS_WIN);
+    if (!disp) setTimeout(() => outText(tabId, `\r\n\x1b[33m[x11 forwarding is off: the display "${String(cfg.x11Display || process.env.DISPLAY || '').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 40)}" is not valid. Use a form like :0 or 127.0.0.1:0]\x1b[0m\r\n`), 800);
+    else {
+      const fake = crypto.randomBytes(16);
+      x11 = { cfg: { single: false, screen: disp.screen || 0, protocol: 'MIT-MAGIC-COOKIE-1', cookie: fake.toString('hex') }, disp };
+      client.on('x11', X11.forwarder({ disp, fakeCookie: fake, real: X11.readCookie(disp, process.env), warn: t => outText(tabId, `\r\n\x1b[33m[x11: ${t}]\x1b[0m\r\n`) }));
+    }
+  }
   client.on('ready', () => {
-    client.shell({ term: 'xterm-256color', cols: cfg.cols || 120, rows: cfg.rows || 30 }, { env: { LC_MARO: tabId } }, (err, stream) => {
+    const startShell = withX11 => client.shell({ term: 'xterm-256color', cols: cfg.cols || 120, rows: cfg.rows || 30 }, { env: { LC_MARO: tabId }, ...(withX11 ? { x11: x11.cfg } : {}) }, (err, stream) => {
+      if (err && withX11) { setTimeout(() => outText(tabId, `\r\n\x1b[33m[x11 forwarding was refused by the server (${err.message}). Check "X11Forwarding yes" in its sshd_config. Continuing without it.]\x1b[0m\r\n`), 800); return startShell(false); }
       if (err) return fail(err.message);
       entry.stream = stream; done = true; entry.live = true;
       stream.on('data', d => send('ssh:data', tabId, d.toString('binary')));
@@ -684,6 +697,7 @@ function connectSsh(tabId, cfg, resolve) {
       if (cfg.follow) startCwd(entry, tabId);
       for (const t of cfg.tunnels || []) startTunnel(entry, tabId, t);
     });
+    startShell(!!x11);
     client.sftp((err, sftp) => { if (!err) { entry.files = sftpFiles(sftp); send('sftp:ready', tabId); } });
   });
   client.on('error', e => { if (!done) fail(khBroken ? 'known_hosts.json could not be read, so the server identity cannot be verified. Delete that file in the MaroShell data folder to reset trust, then reconnect.' : hostDeclined ? 'Connection cancelled: the server key was not trusted.' : hostMismatch ? 'HOST KEY CHANGED for this server (possible man-in-the-middle). If the server was reinstalled, right-click the session > Forget host key.' : e.message); else outText(tabId, `\r\n\x1b[31m[connection error: ${e.message}]\x1b[0m\r\n`); });

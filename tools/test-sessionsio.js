@@ -18,4 +18,11 @@ t('keepRisky=false removes startup and tunnels', () => { const r = imp([{ host: 
 t('tunnels are cleaned to numbers and strings', () => { const r = imp([{ host: 'h', tunnels: [{ lport: '8080', rhost: 'db', rport: '5432' }, 'junk', null] }])[0]; assert.deepStrictEqual(r.tunnels, [{ lport: 8080, rhost: 'db', rport: 5432 }]); });
 t('tunnels that are not a list are dropped', () => assert.strictEqual(imp([{ host: 'h', tunnels: 'x' }])[0].tunnels, undefined));
 t('an empty file imports nothing', () => assert.deepStrictEqual(imp([]), []));
+t('X11 forwarding counts as risky and is only imported when the user agrees', () => {
+  const f = [{ host: 'a', x11: true, x11Display: ':0' }, { host: 'b', x11: 'yes' }, { host: 'c', x11: false }];
+  assert.strictEqual(IO.riskyCount(f), 1);
+  const keep = imp(f), drop = imp(f, { keepRisky: false });
+  assert.strictEqual(keep[0].x11, true); assert.strictEqual(keep[0].x11Display, ':0'); assert.strictEqual(keep[1].x11, undefined, 'only a real true switches it on'); assert.strictEqual(keep[2].x11, undefined);
+  assert.strictEqual(drop[0].x11, undefined); assert.strictEqual(drop[0].x11Display, undefined);
+});
 console.log(`\n${n} passed` + (process.exitCode ? ', some FAILED' : ''));

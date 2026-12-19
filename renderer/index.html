@@ -75,6 +75,8 @@
   <div id="g_ssh">
     <label>Jump host — connect through another saved SSH session (optional) <select id="f_jump"><option value="">None (direct)</option></select></label>
     <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f_log" style="width:auto"> Log all output of this session to a file (Documents\MaroShell Logs)</label>
+    <label style="flex-direction:row;align-items:center;gap:8px" title="Lets graphical programs started on the server (xclock, gedit ...) open on this computer, like ssh -X. Needs an X server on this computer: the desktop's own on Linux, VcXsrv / X410 / Xming on Windows. A program on the server can then see your screen and keystrokes, so turn it on only for servers you trust."><input type="checkbox" id="f_x11" style="width:auto"> X11 forwarding (graphical programs from the server open here)</label>
+    <label id="g_x11d" class="hidden">Local X display (blank = automatic: your desktop on Linux, 127.0.0.1:0 on Windows) <input id="f_x11d" placeholder=":0  or  127.0.0.1:0"></label>
     <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="f_autorc" checked style="width:auto"> Auto-reconnect if the connection drops</label>
     <label>Startup command (optional) <input id="f_cmd" placeholder="e.g. cd /var/log"></label>
     <label>Port forwarding — one per line: <code>localPort:remoteHost:remotePort</code> <textarea id="f_tun" rows="2" placeholder="8080:127.0.0.1:80"></textarea></label>
