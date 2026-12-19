@@ -49,7 +49,7 @@ class App {
     this.prof = profileDir || fs.mkdtempSync(path.join(os.tmpdir(), 'maro-qa-'));
     if (!fs.existsSync(path.join(this.prof, 'sessions.json'))) fs.writeFileSync(path.join(this.prof, 'sessions.json'), '[]');
     this.exited = false; this.exitCode = null;
-    this.proc = spawn(this.exe, [`--user-data-dir=${this.prof}`, `--remote-debugging-port=${this.port}`, ...this.args], { stdio: 'ignore', env: { ...process.env, ...(this.opts.env || {}) } });
+    this.proc = spawn(this.exe, [`--user-data-dir=${this.prof}`, `--remote-debugging-port=${this.port}`, ...this.args], { stdio: 'ignore', env: { ...process.env, MARO_TRUST_NEW_HOSTS: '1', ...(this.opts.env || {}) } });
     this.proc.on('exit', c => { this.exited = true; this.exitCode = c; });
     this.main = await this.waitPage(/index\.html/, 40000); this.main.name = 'main'; return this;
   }

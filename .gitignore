@@ -9,5 +9,11 @@ sessions.json
 known_hosts.json
 .env
 build/rdphost.exe
+# local build outputs and test results
+dist-local/
+qa-results/
+# signing keys must never be committed
+*.key
+*.pem
 # generated on Linux by tools/bundle-freerdp.sh (about 70 MB)
 build/freerdp/

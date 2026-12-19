@@ -350,6 +350,7 @@ async function connect(cfg, splitDir, replaceLeaf) {
   if (type === 'ssh') setupSftp(t);
   const label = type === 'local' ? 'local shell' : type === 'wsl' ? 'WSL ' + (cfg.distro || '(default)') : `${cfg.username ? cfg.username + '@' : ''}${cfg.host}:${cfg.port} (${type})`;
   term.writeln(`\x1b[36mConnecting to ${label}${cfg.jump ? ' via jump host ' + ((sessions.find(s => s.id === cfg.jump) || {}).name || '?') : ''} ...\x1b[0m`);
+  if (type === 'telnet') term.writeln('\x1b[33mTelnet is not encrypted: everything you type, including passwords, can be read on the network. Use SSH when the server allows it.\x1b[0m');
   await startSession(t);
 }
 // ---------- connecting, jump hosts, auto-reconnect ----------
@@ -370,7 +371,8 @@ async function startSession(t) {
   if (type === 'ssh' && cfg.jump) { try { jumps = await jumpChain(cfg); } catch (e) { term.writeln(`\x1b[31mConnection failed: ${e.message}\x1b[0m`); leafState(t, 'dead'); setStatus('Failed: ' + e.message); return false; } }
   const r = await api.ssh.connect(id, { ...cfg, jumps, cols: term.cols, rows: term.rows, monitor: type === 'ssh' && monitorOn, follow: type === 'ssh' && followOn });
   if (!tabs.has(id)) { if (r.ok) api.ssh.close(id); return false; }
-  if (!r.ok) { term.writeln(`\x1b[31mConnection failed: ${r.error}\x1b[0m`); leafState(t, 'dead'); setStatus('Failed: ' + r.error); return false; }
+  if (!r.ok) { t.noRetry = /authentication|HOST KEY|not trusted|known_hosts|jump host/i.test(String(r.error)); term.writeln(`\x1b[31mConnection failed: ${String(r.error).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')}\x1b[0m`); leafState(t, 'dead'); setStatus('Failed: ' + r.error); return false; }
+  t.noRetry = false;
   leafState(t, 'live'); setStatus(`Connected: ${cfg.name || cfg.host || type}`);
   t.hlAlt = false; t.hlColored = false; // a drop inside vim or coloured output must not leave highlighting switched off
   if (cfg.log && !t.logOn) await startLog(t);
@@ -392,6 +394,7 @@ async function autoReconnect(t) {
     term.write('\r\x1b[K'); term.writeln('\x1b[36mReconnecting …\x1b[0m');
     if (await startSession(t)) { t.arBusy = false; term.writeln('\x1b[32m[reconnected]\x1b[0m'); return; }
     if (!tabs.has(t.id)) return;
+    if (t.noRetry) { t.arBusy = false; term.writeln('\x1b[31m[not retrying: the server refused the login or its key is not trusted. Fix that, then right-click the pane header to reconnect]\x1b[0m'); return; } // repeated wrong passwords can lock the account
   }
   t.arBusy = false; term.writeln('\x1b[31m[gave up after ' + RETRY_SECS.length + ' attempts — right-click the pane header to reconnect]\x1b[0m');
 }
@@ -466,12 +469,12 @@ async function connectFiles(t) {
   const r = await api.ssh.connect(t.id, t.cfg);
   if (!tabs.has(t.id)) { if (r.ok) api.ssh.close(t.id); return; }
   if (!r.ok) { msg('Connection failed: ' + r.error, '#ff4d6d'); leafState(t, 'dead'); setStatus('Failed: ' + r.error); return; }
-  leafState(t, 'live'); setStatus(`Connected: ${t.cfg.name || t.cfg.host}`); sftpGo(t, t.cfg.type === 's3' ? '/' : '.');
+  leafState(t, 'live'); setStatus(`Connected: ${t.cfg.name || t.cfg.host}` + (t.cfg.type === 'ftp' && !t.cfg.ftps ? '  (plain FTP is not encrypted: passwords and files can be read on the network. Use FTPS or SFTP if the server allows it)' : '')); sftpGo(t, t.cfg.type === 's3' ? '/' : '.');
 }
 
 async function connectVnc(t) {
   const cfg = t.cfg, box = t.el.querySelector('.vnc');
-  const msg = (m, c = '#ff4d6d') => { box.innerHTML = `<div style="padding:20px;color:${c}">${m.replace(/</g, '&lt;')}</div>`; };
+  const msg = (m, c = '#ff4d6d') => { box.textContent = ''; const d = document.createElement('div'); d.style.cssText = 'padding:20px;color:' + c; d.textContent = m; box.appendChild(d); }; // text only: the host name can come from an imported file
   msg(`Connecting to VNC ${cfg.host}:${cfg.port} …`, '#00e5ff');
   const o = await api.vncOpen(cfg.host, cfg.port);
   if (!tabs.has(t.id)) return;
@@ -674,8 +677,16 @@ $('btnSplit').onclick = () => { const p = btnPos($('btnSplit')); menu(p, [['Spli
 
 // ---------- macros ----------
 let rec = null, macroSel = -1;
-const loadMacros = () => JSON.parse(localStorage.getItem('macros') || '[]');
-const saveMacros = m => localStorage.setItem('macros', JSON.stringify(m));
+// Recorded keystrokes can contain a password typed in a terminal, so macros live encrypted in the main process, not in localStorage.
+let macroCache = [];
+const loadMacros = () => macroCache;
+const saveMacros = m => { macroCache = m; api.macros.save(m); };
+(async () => { // load them, and move any from the old plain-text storage (then remove that copy)
+  macroCache = await api.macros.load();
+  let old = []; try { old = JSON.parse(localStorage.getItem('macros') || '[]'); } catch {}
+  if (Array.isArray(old) && old.length) { const have = new Set(macroCache.map(m => m.name + '\0' + m.text)); for (const m of old) if (m && m.name && !have.has(m.name + '\0' + m.text)) macroCache.push({ name: String(m.name), text: String(m.text || '') }); await api.macros.save(macroCache); }
+  localStorage.removeItem('macros');
+})();
 const recEscape = d => d.replace(/\\/g, '\\x5c').replace(/\r/g, '\n').replace(/[\x00-\x09\x0b-\x1f\x7f]/g, c => '\\x' + c.charCodeAt(0).toString(16).padStart(2, '0'));
 const compileMacro = s => s.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))).replace(/\r?\n/g, '\r');
 async function playMacro(m) {
@@ -698,7 +709,7 @@ async function stopRecording() {
 function startRecording() {
   if (!activeId) return setStatus('Open a terminal first, then record');
   rec = { text: '' }; document.body.classList.add('rec'); $('btnMacros').lastChild.textContent = '■ Stop'; $('m_rec').textContent = '■ Stop';
-  setStatus('Recording keystrokes… type in the terminal, then click Stop'); tabs.get(activeId)?.term?.focus();
+  setStatus('Recording EVERYTHING you type, including passwords. Do not type a password while recording. Click Stop when done'); tabs.get(activeId)?.term?.focus();
 }
 $('btnMacros').onclick = e => {
   if (rec) return stopRecording();
@@ -801,7 +812,10 @@ $('btnEdit').onclick = () => api.edit.openWindow();
 function editFile(t, rec, size) { api.edit.open({ sid: t.id, path: rec.path, name: rec.name, label: t.cfg.name || t.cfg.host || t.cfg.bucket || 'server', size }); }
 $('btnSftp').onclick = () => { const t = tabs.get(activeId); if (t && t.cfg.type === 'ssh' && t.sftpEl) { t.sftpEl.classList.toggle('collapsed'); setTimeout(() => t.fit.fit(), 30); } };
 $('btnSplitCopy').onclick = copySel; $('btnPaste').onclick = pasteClip;
-$('btnMulti').onclick = () => { multiExec = !multiExec; $('btnMulti').classList.toggle('on', multiExec); setStatus(multiExec ? 'MultiExec ON: input goes to all open tabs' : 'MultiExec off'); };
+$('btnMulti').onclick = () => {
+  const n = [...tabs.values()].filter(l => l.live && l.term).length;
+  if (!multiExec && n > 1 && !confirm(`MultiExec sends everything you type to all ${n} open terminals, including passwords and commands that change or delete things. Turn it on?`)) return;
+  multiExec = !multiExec; $('btnMulti').classList.toggle('on', multiExec); setStatus(multiExec ? 'MultiExec ON: input goes to all open tabs' : 'MultiExec off'); };
 const zoom = d => { fontSize = Math.max(8, Math.min(36, fontSize + d)); for (const t of tabs.values()) { if (!t.term) continue; t.term.options.fontSize = fontSize; try { t.fit.fit(); } catch {} } };
 const toggleFind = () => { $('findbar').classList.toggle('hidden'); if (!$('findbar').classList.contains('hidden')) $('findInput').focus(); };
 $('btnFind').onclick = toggleFind; $('findClose').onclick = toggleFind;

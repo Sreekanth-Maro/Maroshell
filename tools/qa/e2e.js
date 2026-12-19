@@ -284,7 +284,7 @@ SECTIONS.terminal = async () => {
   await M.ev('quickSplit("v"); 1'); await sleep(2500); S.ok('split down makes three panes', (await M.ev(`tabs.get(${J(id)}).ws.leaves.size`)) === 3);
   S.ok('all panes get connected', await M.waitFor(`[...tabs.get(${J(id)}).ws.leaves].every(l => l.live)`, 20000));
   // multiexec
-  await M.ev('document.getElementById("btnMulti").click(); 1'); S.ok('MultiExec switches on', await M.ev('multiExec === true'));
+  await M.ev('window.confirm = () => true; document.getElementById("btnMulti").click(); 1'); S.ok('MultiExec switches on', await M.ev('multiExec === true'));
   const leaves = JSON.parse(await M.ev(`JSON.stringify([...tabs.get(${J(id)}).ws.leaves].map(l => l.id))`));
   await typeLine(leaves[0], 'echo MULTI_$((8*8))');
   S.ok('with MultiExec a typed command reaches every pane', (await Promise.all(leaves.map(l => waitText(l, /^MULTI_64$/m, 8000)))).every(Boolean));

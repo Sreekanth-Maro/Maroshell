@@ -65,32 +65,49 @@ function sftpFiles(sftp) {
   };
 }
 
+// A remote path is sent to the FTP server inside a command line, so a line break or NUL in it would let a name smuggle in extra commands.
+const noCtl = x => { x = String(x == null ? '' : x); if (/[\r\n\0]/.test(x)) throw new Error('Refusing a file name with a line break in it'); return x; };
+
 function ftpFiles(client) {
   let chain = Promise.resolve(); // basic-ftp is not concurrency-safe: serialise every operation
   const q = fn => { const r = chain.then(fn); chain = r.catch(() => {}); return r; };
   return {
     list: dir => q(async () => {
-      const cwd = !dir || dir === '.' ? await client.pwd() : dir;
+      const cwd = !dir || dir === '.' ? await client.pwd() : noCtl(dir);
       const list = await client.list(cwd);
       return { path: cwd, items: sortItems(list.filter(i => i.name !== '.' && i.name !== '..').map(i => ({ name: i.name, dir: i.isDirectory, size: i.size, mtime: i.modifiedAt ? +i.modifiedAt : 0 }))) };
     }),
     read: f => q(async () => {
-      let size = null; try { size = await client.size(f); } catch {} if (size > MAX_EDIT) throw tooBig();
+      noCtl(f); let size = null; try { size = await client.size(f); } catch {} if (size > MAX_EDIT) throw tooBig();
       const chunks = []; await client.downloadTo(new (require('stream').Writable)({ write(c, _e, cb) { chunks.push(c); cb(); } }), f);
       let mtime = null; try { mtime = +(await client.lastMod(f)); } catch {}
       const data = Buffer.concat(chunks); return { data, size: data.length, mtime };
     }),
     write: (f, buf, expect) => q(async () => {
-      if (expect != null) { let m = null; try { m = +(await client.lastMod(f)); } catch {} if (m != null && m !== expect) throw changedErr(); }
+      noCtl(f); if (expect != null) { let m = null; try { m = +(await client.lastMod(f)); } catch {} if (m != null && m !== expect) throw changedErr(); }
       await client.uploadFrom(require('stream').Readable.from([Buffer.from(buf)]), f);
       let mtime = null; try { mtime = +(await client.lastMod(f)); } catch {}
       return { mtime };
     }),
-    mkdir: d => q(() => client.send('MKD ' + d)),
-    rename: (a, b) => q(() => client.rename(a, b)),
-    del: (f, isDir) => q(() => isDir ? client.removeDir(f) : client.remove(f)),
-    download: (items, localDir) => q(async () => { for (const it of items) { const l = inside(localDir, path.join(localDir, safeName(it.name))); if (it.dir) await client.downloadToDir(l, it.path); else { const part = partName(l); try { await client.downloadTo(part, it.path); } catch (e) { try { fs.unlinkSync(part); } catch {} throw e; } finishPart(part, l); } } }),
-    upload: (remoteDir, locals) => q(async () => { for (const l of locals) { const r = posix(remoteDir, path.basename(l)); fs.statSync(l).isDirectory() ? await client.uploadFromDir(l, r) : await client.uploadFrom(l, r); } })
+    mkdir: d => q(() => client.send('MKD ' + noCtl(d))),
+    rename: (a, b) => q(() => client.rename(noCtl(a), noCtl(b))),
+    del: (f, isDir) => q(() => isDir ? client.removeDir(noCtl(f)) : client.remove(noCtl(f))),
+    // Folders are walked here (not with basic-ftp's downloadToDir) so every name the server reports goes through safeName() and inside():
+    // a hostile server cannot make a download write outside the folder you chose. Links are skipped, like on SFTP.
+    download: (items, localDir) => q(async () => {
+      const get = async (remote, local) => { const part = partName(local); try { await client.downloadTo(part, noCtl(remote)); } catch (e) { try { fs.unlinkSync(part); } catch {} throw e; } finishPart(part, local); };
+      const walk = async (remote, local, depth) => {
+        if (depth > 40) throw new Error('This folder tree is nested too deeply');
+        fs.mkdirSync(local, { recursive: true });
+        for (const e of await client.list(noCtl(remote))) {
+          if (e.name === '.' || e.name === '..' || e.isSymbolicLink) continue;
+          const l = inside(local, path.join(local, safeName(e.name))), r = posix(remote, e.name);
+          if (e.isDirectory) await walk(r, l, depth + 1); else await get(r, l);
+        }
+      };
+      for (const it of items) { const l = inside(localDir, path.join(localDir, safeName(it.name))); if (it.dir) await walk(it.path, l, 0); else await get(it.path, l); }
+    }),
+    upload: (remoteDir, locals) => q(async () => { noCtl(remoteDir); for (const l of locals) { const r = posix(remoteDir, noCtl(path.basename(l))); fs.statSync(l).isDirectory() ? await client.uploadFromDir(l, r) : await client.uploadFrom(l, r); } })
   };
 }
 

@@ -14,6 +14,10 @@ MaroShell stores credentials and opens network connections, so security reports 
 - The Linux downloads include FreeRDP (from Ubuntu's package archive) and the libraries it needs. They are updated only when MaroShell is rebuilt, so FreeRDP security fixes arrive with new MaroShell releases.
 - On Linux, RDP is handed to FreeRDP with the arguments, password included, written to its standard input (`/args-from:stdin`), so the password never appears in the process list. The AppImage runs without Chromium's sandbox (an AppImage cannot carry a setuid helper); the `.deb` keeps it.
 - RDP passwords are sent to the `rdphost.exe` helper over a pipe (never on a command line) and handed to Windows' RDP control; nothing is written to Windows Credential Manager.
-- SSH host keys are trusted on first use (SHA-256) and a changed key is refused. FTPS validates certificates strictly.
+- SSH host keys: the first time you connect to a server (or jump host) MaroShell shows its SHA-256 fingerprint and asks you to confirm it before anything is sent; it is then remembered and a changed key is refused. FTPS validates certificates strictly.
+- Macros: recorded keystrokes are stored encrypted with the system keyring (`macros.json`), not in plain text. Anything you type while recording, including a password, is recorded, so do not type passwords while recording.
+- Session logs (`Documents\MaroShell Logs`) contain whatever the terminal displayed. On Linux they are created readable by you only; on Windows they inherit your Documents folder's permissions. Treat them as sensitive.
+- Telnet and plain FTP send everything, including passwords, unencrypted. Use SSH, SFTP or FTPS when you can.
+- Updates: the release's `SHA256SUMS.txt` is signed (Ed25519) with a private key held only in the repository's CI secrets, and MaroShell installs an update only if that signature matches the public key built into the app, then checks the file's SHA-256, and checks it again right before replacing the program. A release without a valid signature is not installed from inside the app (download it from the release page instead). The Windows installer itself is not code-signed with a Windows certificate, so SmartScreen may still warn.
 
 Out of scope: vulnerabilities that require an attacker who already controls your Windows account.

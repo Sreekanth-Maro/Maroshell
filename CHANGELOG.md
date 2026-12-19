@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.7.3
+**Security hardening: signed updates, confirmation of new SSH servers, encrypted macros, safer FTP and auto-reconnect.**
+
+- **New SSH servers must be confirmed.** The first connection to a server (and to a jump host) now shows its SHA-256 fingerprint and waits for you to trust it, instead of trusting it silently. Known hosts and the changed-key refusal work as before.
+- **Macros are stored encrypted** (system keyring) instead of in the page's plain storage; macros from earlier versions are moved over automatically. Starting a recording now warns that everything typed, including passwords, is recorded.
+- **Auto-reconnect stops** when the server refuses the login or the key is not trusted, instead of retrying the same wrong password 8 times (which can lock an account).
+- **FTP:** names with line breaks are refused (they could inject FTP commands), and folder downloads now check every name the server reports, like SFTP and S3 do.
+- Session logs are created private to your user on Linux. The encryption key is zeroed in memory on lock, change or turn-off, and the temporary backup made while changing the encryption password is overwritten before it is deleted.
+- **Signed updates.** The release's checksum list is now signed with an Ed25519 key kept in the repository's CI secrets (`UPDATE_SIGNING_KEY`). One-click update installs only a release whose signature matches the public key built into the app, and re-checks the downloaded file's SHA-256 right before it replaces the program. An unsigned release shows "download from the release page" instead.
+- GitHub Actions are pinned to exact commits instead of version tags.
+- Telnet and plain FTP now warn that they are not encrypted, and turning on MultiExec with several terminals open asks first.
+- The main process no longer accepts a shell program from the page, and the VNC status messages are shown as plain text.
+
 ## 2.7.2
 **"Follow terminal folder" now works on servers that do not accept the marker variable, and the file panel refreshes by itself.**
 

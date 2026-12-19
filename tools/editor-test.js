@@ -3,7 +3,7 @@ const { spawn } = require('child_process'); const http = require('http'), fs = r
 const exe = process.argv[2], extra = process.argv.slice(3), port = 9100 + Math.floor(Math.random() * 400);
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'maro-ed-')); fs.writeFileSync(path.join(prof, 'sessions.json'), '[]');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'maro-edfiles-'));
-const app = spawn(exe, [`--user-data-dir=${prof}`, `--remote-debugging-port=${port}`, ...extra], { stdio: 'ignore', env: { ...process.env } });
+const app = spawn(exe, [`--user-data-dir=${prof}`, `--remote-debugging-port=${port}`, ...extra], { stdio: 'ignore', env: { ...process.env, MARO_TRUST_NEW_HOSTS: '1' } });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const get = u => new Promise((res, rej) => http.get(u, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => res(d)); }).on('error', rej));
 let pass = 0, fail = 0; const ok = (n, c, x = '') => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + n + (x ? '  ' + x : '')); };

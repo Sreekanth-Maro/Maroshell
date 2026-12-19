@@ -7,6 +7,7 @@ const pathsOf = files => [...(files || [])].map(f => { try { return webUtils.get
 contextBridge.exposeInMainWorld('api', {
   sessions: { list: () => inv('sessions:list'), save: s => inv('sessions:save', s), del: ids => inv('sessions:delete', ids), export: () => inv('sessions:export'), import: () => inv('sessions:import') },
   vault: { status: () => inv('vault:status'), enable: (pw, remember) => inv('vault:enable', pw, !!remember), unlock: (pw, remember) => inv('vault:unlock', pw, !!remember), remember: on => inv('vault:remember', !!on), lock: () => inv('vault:lock'), change: (o, n) => inv('vault:change', o, n), disable: pw => inv('vault:disable', pw) },
+  macros: { load: () => inv('macros:load'), save: l => inv('macros:save', l) },
   clip: { read: () => inv('clip:read'), write: t => ipcRenderer.send('clip:write', t) },
   pickKey: () => inv('dlg:openKey'),
   rdp: { installFreerdp: () => inv('rdp:install-freerdp'), start: (id, cfg, rect) => inv('rdp:start', id, cfg, rect), cmd: (id, o) => ipcRenderer.send('rdp:cmd', id, o), close: id => ipcRenderer.send('rdp:close', id), onEvent: cb => on('rdp:event', cb) },

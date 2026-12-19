@@ -197,6 +197,8 @@ ipcMain.handle('sessions:import', serial(async () => {
 // ---------- encryption password (optional) ----------
 // Re-encrypts every saved secret: each one is read with the current method and written with the new one. A secret that cannot be read is left as it is.
 const reseal = async (list, toFn) => { for (const s of list) for (const f of ['password', 'passphrase']) { if (!s[f]) continue; const plain = await dec(s[f]); if (plain) s[f] = await toFn(plain); } return list; };
+const wipeKey = () => { if (vaultKey) { try { vaultKey.fill(0); } catch {} } vaultKey = null; }; // zero the key in memory, not just forget it
+const wipeFile = f => { try { const n = fs.statSync(f).size; fs.writeFileSync(f, crypto.randomBytes(n)); } catch {} try { fs.unlinkSync(f); } catch {} }; // overwrite before deleting a copy that held sealed secrets
 const vaultStatus = () => ({ enabled: vaultOn(), unlocked: !!vaultKey, remembered: !!(vaultMeta() && vaultMeta().remember) });
 const vaultFail = { ok: false, error: 'That password is not right' };
 const keyringOk = () => { try { if (!safeStorage.isEncryptionAvailable()) return false; if (IS_LINUX && safeStorage.getSelectedStorageBackend && safeStorage.getSelectedStorageBackend() === 'basic_text') return false; return true; } catch { return false; } };
@@ -223,7 +225,7 @@ ipcMain.handle('vault:unlock', async (_e, pw, remember) => {
   if (remember && keyringOk() && !vaultMeta().remember) { const m = { ...vaultMeta() }; await rememberKey(m, k); writeJson('vault.json', m); vaultMetaCache = m; }
   return { ok: true, ...vaultStatus() };
 });
-ipcMain.handle('vault:lock', () => { if (vaultOn()) vaultKey = null; return vaultStatus(); });
+ipcMain.handle('vault:lock', () => { if (vaultOn()) wipeKey(); return vaultStatus(); });
 ipcMain.handle('vault:remember', vaultOp(async (_e, on) => {
   if (!vaultOn() || !vaultKey) return { ok: false, error: 'Unlock first' };
   const m = { ...vaultMeta() };
@@ -238,8 +240,8 @@ ipcMain.handle('vault:change', vaultOp(async (_e, oldPw, newPw) => {
   await reseal(list, async plain => VAULT.seal(nv.key, plain));
   if (wasRemembered && keyringOk()) await rememberKey(nv.meta, nv.key);
   const bak = userFile('sessions.json') + '.pre-change'; try { fs.copyFileSync(userFile('sessions.json'), bak); } catch {} // safety copy until both files are written
-  writeJson('sessions.json', list); writeJson('vault.json', nv.meta); vaultMetaCache = nv.meta; vaultKey = nv.key;
-  try { fs.unlinkSync(bak); } catch {}
+  writeJson('sessions.json', list); writeJson('vault.json', nv.meta); vaultMetaCache = nv.meta; const prev = vaultKey; vaultKey = nv.key; try { prev.fill(0); } catch {}
+  wipeFile(bak);
   return { ok: true, ...vaultStatus() };
 }));
 ipcMain.handle('vault:disable', vaultOp(async (_e, pw) => {
@@ -249,7 +251,7 @@ ipcMain.handle('vault:disable', vaultOp(async (_e, pw) => {
   await reseal(list, plain => encSys(plain)); // back to the system keyring
   writeJson('sessions.json', list);
   try { fs.unlinkSync(userFile('vault.json')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  vaultMetaCache = null; vaultKey = null;
+  vaultMetaCache = null; wipeKey();
   return { ok: true, ...vaultStatus() };
 }));
 // At start: when the password was remembered on this computer, the key comes back from the system keyring.
@@ -257,6 +259,15 @@ const autoUnlock = async () => {
   try { const m = vaultMeta(); if (!m || !m.remember) return; const k = Buffer.from(await dec(m.remember), 'base64'); if (k.length === 32 && VAULT.verify(m, k)) vaultKey = k; } catch {}
 };
 
+// ---------- macros: recorded keystrokes can include a typed password, so they are kept encrypted (system keyring), not in the page's plain storage ----------
+ipcMain.handle('macros:load', async () => {
+  try { const v = readJson('macros.json', []); return Array.isArray(v) ? (await Promise.all(v.filter(m => m && typeof m === 'object').map(async m => ({ name: String(m.name || ''), text: await dec(String(m.text || '')) })))) : []; } catch { return []; }
+});
+ipcMain.handle('macros:save', serial(async (_e, list) => {
+  if (!Array.isArray(list)) return false;
+  const out = []; for (const m of list.slice(0, 500)) if (m && typeof m.name === 'string') out.push({ name: m.name.slice(0, 200), text: await encSys(String(m.text || '').slice(0, 200000)) });
+  writeJson('macros.json', out); return true;
+}));
 ipcMain.handle('clip:read', () => clipboard.readText());
 ipcMain.on('clip:write', (_e, t) => clipboard.writeText(t));
 ipcMain.handle('dlg:openKey', async () => {
@@ -297,15 +308,21 @@ ipcMain.handle('update:check', async () => {
     if (!(j.tag_name && isNewer(j.tag_name, current))) { pendingUpdate = null; return { ok: true, available: false, current }; }
     const asset = re => (j.assets || []).find(a => re.test(a.name));
     const how = updateHow(), exe = how.kind && asset(P.updateAssetRe(how.kind)), sums = asset(/^SHA256SUMS\.txt$/);
-    pendingUpdate = exe && sums ? { exe: exe.browser_download_url, sums: sums.browser_download_url, kind: how.kind } : null;
+    const sig = asset(/^SHA256SUMS\.txt\.sig$/);
+    pendingUpdate = exe && sums && sig ? { exe: exe.browser_download_url, sums: sums.browser_download_url, sig: sig.browser_download_url, kind: how.kind } : null;
     const notes = String(j.body || '').replace(/\r/g, '').replace(/\*\*/g, '').replace(/^#+\s*/gm, '').trim().slice(0, 1500);
-    return { ok: true, available: true, current, version: j.tag_name.replace(/^v/, ''), url: j.html_url, notes, canInstall: !!pendingUpdate, why: pendingUpdate ? '' : how.why };
+    return { ok: true, available: true, current, version: j.tag_name.replace(/^v/, ''), url: j.html_url, notes, canInstall: !!pendingUpdate, why: pendingUpdate ? '' : (how.why || (exe && sums && !sig ? 'This release is not signed, so it cannot be installed from inside MaroShell. Download it from the release page.' : '')) };
   } catch (e) { return { ok: false, error: e.message }; }
 });
 // ---------- one-click update: download the installer from this repo's release, verify SHA-256, install silently, restart ----------
 const UPDATE_PREFIX = `https://github.com/${REPO}/releases/download/`;
 let pendingUpdate = null; // set by update:check; the renderer never supplies URLs
-const { downloadVerified } = require('./updatecore');
+const { downloadVerified, sha256File } = require('./updatecore');
+// Release key: every release's SHA256SUMS.txt is signed (Ed25519) by the maintainer's private key, which lives only in the repository's CI secrets.
+// An update is installed only when that signature checks out against this public key.
+const UPDATE_PUBKEY = 'MCowBQYDK2VwAyEAXc6PBLcoKN4CUjr83d474CZG86euPjom7L7deJSn+Aw=';
+const verifyOpts = u => ({ publicKey: UPDATE_PUBKEY, sigUrl: u.sig });
+const dl = (u, dest, prog, extra) => downloadVerified(enet.fetch.bind(enet), u.exe, u.sums, dest, prog, { ...verifyOpts(u), ...extra });
 // Run the installer directly (no PowerShell helper, which security software often blocks). The NSIS installer closes the
 // running app itself, installs silently and, with --force-run, starts the new version when it is done.
 function launchInstaller(installer) {
@@ -328,12 +345,12 @@ ipcMain.handle('update:install', async () => {
 async function installUpdate() {
   if (!(await closeEditor())) return { ok: false, error: 'Save or close the files open in MaroText first, then update again.' };
   const u = pendingUpdate;
-  if (!u || !u.exe || !u.sums || !u.exe.startsWith(UPDATE_PREFIX) || !u.sums.startsWith(UPDATE_PREFIX)) return { ok: false, error: 'no update is available' };
+  if (!u || !u.exe || !u.sums || !u.sig || !u.exe.startsWith(UPDATE_PREFIX) || !u.sums.startsWith(UPDATE_PREFIX) || !u.sig.startsWith(UPDATE_PREFIX)) return { ok: false, error: 'no update is available' };
   if (!app.isPackaged) return { ok: false, error: 'one-click update works in the installed app only' };
   try {
     if (IS_LINUX && u.kind === 'deb') { // .deb: download, verify, install through polkit (graphical password prompt), relaunch
       const tmpDir = privateTemp(), dest = path.join(tmpDir, path.basename(new URL(u.exe).pathname));
-      await downloadVerified(enet.fetch.bind(enet), u.exe, u.sums, dest, p => send('update:progress', p));
+      await dl(u, dest, p => send('update:progress', p));
       send('update:progress', 100);
       const env = P.cleanEnv(), pk = P.findExe(['pkexec'], env.PATH); let out = '';
       const code = await new Promise(res => { const c = spawn(pk, ['apt-get', 'install', '-y', dest], { env, stdio: ['ignore', 'pipe', 'pipe'] }); c.stdout.on('data', d => out = (out + d).slice(-1500)); c.stderr.on('data', d => out = (out + d).slice(-1500)); c.on('error', () => res(-1)); c.on('exit', res); });
@@ -346,14 +363,16 @@ async function installUpdate() {
     if (IS_LINUX) { // AppImage: download next to the current file, verify, swap it in, relaunch once this process has exited
       const target = process.env.APPIMAGE; if (!target) return { ok: false, error: 'this copy was not installed as an AppImage; download the update from the release page' };
       const dest = target + '.new';
-      await downloadVerified(enet.fetch.bind(enet), u.exe, u.sums, dest, p => send('update:progress', p));
+      let want = ''; await dl(u, dest, p => send('update:progress', p), { onHash: h => { want = h; } });
+      if ((await sha256File(dest)) !== want) { try { fs.unlinkSync(dest); } catch {} throw new Error('the downloaded file changed after it was checked, so it was deleted'); } // nobody can swap it between the check and the install
       fs.chmodSync(dest, 0o755); fs.renameSync(dest, target);
       spawn('/bin/sh', ['-c', 'sleep 3; exec "$0"', target], { detached: true, stdio: 'ignore', env: P.cleanEnv() }).unref();
       setTimeout(() => app.quit(), 1000);
       return { ok: true };
     }
     const dest = path.join(privateTemp(), path.basename(new URL(u.exe).pathname));
-    await downloadVerified(enet.fetch.bind(enet), u.exe, u.sums, dest, p => send('update:progress', p));
+    let want = ''; await dl(u, dest, p => send('update:progress', p), { onHash: h => { want = h; } });
+    if ((await sha256File(dest)) !== want) { try { fs.unlinkSync(dest); } catch {} throw new Error('the downloaded file changed after it was checked, so it was deleted'); }
     await launchInstaller(dest);
     setTimeout(() => app.quit(), 1500);
     return { ok: true };
@@ -372,11 +391,34 @@ ipcMain.handle('net:check', async (_e, targets) => {
 const send = (ch, ...a) => { if (win && !win.isDestroyed()) win.webContents.send(ch, ...a); };
 const outText = (id, t) => send('ssh:data', id, Buffer.from(t, 'utf8').toString('binary'));
 
-function knownHostsCheck(host, port, hash) {
-  const kh = readJson('known_hosts.json', {}, true); const k = `${host}:${port}`;
+const khRead = () => {
+  const kh = readJson('known_hosts.json', {}, true);
   if (!kh || typeof kh !== 'object' || Array.isArray(kh)) throw new Error('known_hosts.json is not a valid host list'); // fail closed: never trust on a damaged list
-  if (!kh[k]) { kh[k] = hash; writeJson('known_hosts.json', kh); return true; }
-  return kh[k] === hash;
+  return kh;
+};
+// The fingerprint the way OpenSSH shows it (SHA256:base64), so it can be compared with `ssh-keygen -lf` on the server.
+const fingerprint = hex => 'SHA256:' + Buffer.from(String(hex), 'hex').toString('base64').replace(/=+$/, '');
+const pendingTrust = new Map(); // host:port:hash -> the question already on screen, so several tabs to one new server ask once
+// 'ok' (known and matching), 'mismatch' (known but different: refused) or 'declined' (new host, the user said no).
+// A host seen for the first time is no longer trusted silently: the user is shown the fingerprint and must confirm it.
+async function verifyHost(host, port, hash) {
+  const k = `${host}:${port}`, kh = khRead();
+  if (kh[k]) return kh[k] === hash ? 'ok' : 'mismatch';
+  const id = `${k}:${hash}`;
+  if (!pendingTrust.has(id)) {
+    pendingTrust.set(id, (async () => {
+      let yes = !!process.env.MARO_TRUST_NEW_HOSTS; // test harness only: the automated suites have nobody to click
+      if (!yes) {
+        const r = await dialog.showMessageBox(win && !win.isDestroyed() ? win : undefined, { type: 'question', buttons: ['Trust and connect', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true, title: 'New SSH server',
+          message: `MaroShell has not connected to ${host}:${port} before.`, detail: `Its key fingerprint is:\n\n${fingerprint(hash)}\n\nOnly continue if this matches the fingerprint of the server (ask its administrator, or run "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub" on it). If it does not match, someone may be intercepting the connection.` });
+        yes = r.response === 0;
+      }
+      if (!yes) return 'declined';
+      const cur = khRead(); if (!cur[k]) { cur[k] = hash; writeJson('known_hosts.json', cur); }
+      return cur[k] === hash ? 'ok' : 'mismatch';
+    })().finally(() => pendingTrust.delete(id)));
+  }
+  return pendingTrust.get(id);
 }
 ipcMain.handle('hosts:forget', (_e, host, port) => { try { const kh = readJson('known_hosts.json', {}); delete kh[`${host}:${port}`]; writeJson('known_hosts.json', kh); } catch {} });
 
@@ -569,16 +611,16 @@ function authOpts(c) { // throws a readable error when the sign-in method cannot
 }
 function dialHop(h, sock, label) {
   return new Promise((resolve, reject) => {
-    const c = new Client(); let mismatch = false, broken = false, settled = false;
+    const c = new Client(); let mismatch = false, broken = false, declined = false, settled = false;
     const bad = m => { if (!settled) { settled = true; try { c.end(); } catch {} reject(new Error(`Jump host ${label}: ${m}`)); } };
     c.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => h.password || '')));
     c.on('ready', () => { settled = true; resolve(c); });
-    c.on('error', e => bad(broken ? 'known_hosts.json could not be read' : mismatch ? 'HOST KEY CHANGED (possible man-in-the-middle). Right-click that session > Forget host key if it was reinstalled.' : e.message));
+    c.on('error', e => bad(broken ? 'known_hosts.json could not be read' : declined ? 'the server key was not trusted' : mismatch ? 'HOST KEY CHANGED (possible man-in-the-middle). Right-click that session > Forget host key if it was reinstalled.' : e.message));
     c.on('close', () => bad('connection closed'));
     const port = Number(h.port) || 22;
     try {
-      c.connect({ host: h.host, port, username: h.username, readyTimeout: 20000, keepaliveInterval: 15000, tryKeyboard: true, hostHash: 'sha256', sock: sock || undefined,
-        hostVerifier: x => { try { const ok = knownHostsCheck(h.host, port, x); if (!ok) mismatch = true; return ok; } catch { broken = true; return false; } }, ...authOpts(h) });
+      c.connect({ host: h.host, port, username: h.username, readyTimeout: 90000, keepaliveInterval: 15000, tryKeyboard: true, hostHash: 'sha256', sock: sock || undefined, // long enough to read a first-use fingerprint prompt
+        hostVerifier: (x, done) => { verifyHost(h.host, port, x).then(r => { if (r === 'mismatch') mismatch = true; if (r === 'declined') declined = true; done(r === 'ok'); }, () => { broken = true; done(false); }); }, ...authOpts(h) });
     } catch (e) { bad(e.message); }
   });
 }
@@ -603,10 +645,10 @@ ipcMain.handle('log:start', (_e, id, name) => {
   if (typeof id !== 'string') return { ok: false, error: 'bad id' };
   if (logs.has(id)) return { ok: true, file: logs.get(id).file };
   try {
-    fs.mkdirSync(logDir(), { recursive: true });
+    fs.mkdirSync(logDir(), { recursive: true, mode: 0o700 });
     const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
     const file = path.join(logDir(), `${safeFile(name)}_${stamp}.log`); // the file name never comes from the renderer unsanitised
-    const stream = fs.createWriteStream(file, { flags: 'a' }); stream.on('error', () => {});
+    const stream = fs.createWriteStream(file, { flags: 'a', mode: 0o600 }); stream.on('error', () => {});
     stream.write(`# MaroShell log - ${String(name || '').replace(/[\r\n]/g, ' ')} - started ${new Date().toISOString()}\n`);
     logs.set(id, { stream, file }); return { ok: true, file };
   } catch (e) { return { ok: false, error: e.message }; }
@@ -625,7 +667,7 @@ function connectSsh(tabId, cfg, resolve) {
   entry.label = cfg.name || cfg.host;
   entry.closedP = new Promise((_, rej) => { entry.signalClosed = () => rej(new Error('The connection was closed')); }); entry.closedP.catch(() => {}); // settles pending file-browser requests when the connection ends
   conns.set(tabId, entry);
-  let done = false, hostMismatch = false, khBroken = false;
+  let done = false, hostMismatch = false, khBroken = false, hostDeclined = false;
   const fail = msg => { if (!done) { done = true; if (conns.get(tabId) === entry) conns.delete(tabId); try { client.end(); } catch {} entry.jumps.forEach(j => { try { j.end(); } catch {} }); resolve({ ok: false, error: msg }); } };
 
   client.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => cfg.password || '')));
@@ -644,12 +686,12 @@ function connectSsh(tabId, cfg, resolve) {
     });
     client.sftp((err, sftp) => { if (!err) { entry.files = sftpFiles(sftp); send('sftp:ready', tabId); } });
   });
-  client.on('error', e => { if (!done) fail(khBroken ? 'known_hosts.json could not be read, so the server identity cannot be verified. Delete that file in the MaroShell data folder to reset trust, then reconnect.' : hostMismatch ? 'HOST KEY CHANGED for this server (possible man-in-the-middle). If the server was reinstalled, right-click the session > Forget host key.' : e.message); else outText(tabId, `\r\n\x1b[31m[connection error: ${e.message}]\x1b[0m\r\n`); });
+  client.on('error', e => { if (!done) fail(khBroken ? 'known_hosts.json could not be read, so the server identity cannot be verified. Delete that file in the MaroShell data folder to reset trust, then reconnect.' : hostDeclined ? 'Connection cancelled: the server key was not trusted.' : hostMismatch ? 'HOST KEY CHANGED for this server (possible man-in-the-middle). If the server was reinstalled, right-click the session > Forget host key.' : e.message); else outText(tabId, `\r\n\x1b[31m[connection error: ${e.message}]\x1b[0m\r\n`); });
   client.on('close', () => { if (entry.signalClosed) entry.signalClosed(); stopMonitor(entry); stopCwd(entry); entry.servers.forEach(s => s.close()); fail('Connection closed before it was established'); entry.jumps.forEach(j => { try { j.end(); } catch {} }); if (conns.get(tabId) === entry) conns.delete(tabId); send('ssh:closed', tabId, entry.live && !entry.exited && !entry.userClosed); });
 
   const opts = {
-    host: cfg.host, port: Number(cfg.port) || 22, username: cfg.username, readyTimeout: 20000, keepaliveInterval: 15000, tryKeyboard: true,
-    hostHash: 'sha256', hostVerifier: h => { try { const ok = knownHostsCheck(cfg.host, opts.port, h); if (!ok) hostMismatch = true; return ok; } catch { khBroken = true; return false; } }
+    host: cfg.host, port: Number(cfg.port) || 22, username: cfg.username, readyTimeout: 90000, keepaliveInterval: 15000, tryKeyboard: true, // long enough to read a first-use fingerprint prompt
+    hostHash: 'sha256', hostVerifier: (h, done) => { verifyHost(cfg.host, opts.port, h).then(r => { if (r === 'mismatch') hostMismatch = true; if (r === 'declined') hostDeclined = true; done(r === 'ok'); }, () => { khBroken = true; done(false); }); }
   };
   try {
     Object.assign(opts, authOpts(cfg));
@@ -707,7 +749,7 @@ function connectTelnet(tabId, cfg, resolve) {
 
 function connectLocal(tabId, cfg, resolve) {
   let pty; try { pty = require('node-pty'); } catch (e) { return resolve({ ok: false, error: 'Local terminal unavailable: ' + e.message }); }
-  let args = [], shell = cfg.shell;
+  let args = [], shell; // the shell is chosen here, never taken from the page
   if (cfg.type === 'mosh') {
     if (!/^[\w.\-:]+$/.test(String(cfg.host || '')) || (cfg.username && !/^[\w.\-]+$/.test(cfg.username))) return resolve({ ok: false, error: 'Invalid host or username' });
     const m = []; if (Number(cfg.port) && Number(cfg.port) !== 22) m.push(`--ssh=ssh -p ${Number(cfg.port)}`);
