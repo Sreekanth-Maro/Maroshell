@@ -303,9 +303,13 @@ SECTIONS.terminal = async () => {
   await M.ev('startRecording(); 1'); await typeLine(id2, 'echo RECORDED_$((9+1))'); await sleep(300); await M.ev('document.getElementById("btnMacros").click(); 1'); await sleep(400);
   S.ok('stopping a recording asks for a name', await M.ev('!document.getElementById("askm").classList.contains("hidden")'));
   await M.ev(`(() => { document.getElementById('aski').value = 'rec-macro'; document.getElementById('askok').click(); return 1; })()`); await sleep(400);
-  const saved = JSON.parse(await M.ev('localStorage.getItem("macros")')); const rm = saved.find(m => m.name === 'rec-macro');
+  const saved = JSON.parse(await M.ev('JSON.stringify(loadMacros())')); const rm = saved.find(m => m.name === 'rec-macro');
   S.ok('the recorded keystrokes are saved as a macro', rm && /echo RECORDED_\$\(\(9\+1\)\)/.test(rm.text), J(rm));
-  await M.ev('localStorage.removeItem("macros"); 1'); await closeLeafs();
+  // macros can hold a typed password, so they must be stored encrypted and never in the page's plain storage
+  await sleep(500); const mf = path.join(A.prof, 'macros.json'), raw = fs.existsSync(mf) ? fs.readFileSync(mf, 'utf8') : '';
+  S.ok('macros are written to macros.json encrypted (the recorded text is not readable in the file)', raw.includes('rec-macro') && !raw.includes('RECORDED_') && !raw.includes('MACRO_ONE'), raw.slice(0, 160));
+  S.ok('macros are not kept in the page\'s plain localStorage', (await M.ev('localStorage.getItem("macros")')) === null);
+  await M.ev('saveMacros([]); 1'); await closeLeafs();
 };
 
 // the rest of the sections live in sections2.js and share these helpers

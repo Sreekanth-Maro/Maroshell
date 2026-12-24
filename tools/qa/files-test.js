@@ -120,6 +120,9 @@ async function ftpTests() {
   S.ok('FTP: a failed download keeps the existing local file and leaves no side file', !!fe && fs.readFileSync(path.join(d, 'keep.txt'), 'utf8') === 'KEEP' && noLeftovers(d), fe && fe.message);
   const u = T('ftpup'); fs.mkdirSync(path.join(u, 'dir1', 'in'), { recursive: true }); fs.writeFileSync(path.join(u, 'dir1', 'in', 'x.txt'), 'X'); fs.writeFileSync(path.join(u, 'solo.bin'), crypto.randomBytes(3 * 1024 * 1024));
   await F.upload('/ftpqa', [path.join(u, 'dir1'), path.join(u, 'solo.bin')]); S.ok('FTP upload of a folder and a 3 MB file', names(await F.list('/ftpqa/dir1/in')).includes('x.txt') && (await F.read('/ftpqa/solo.bin')).data.length === 3 * 1024 * 1024);
+  const dd = T('ftpdir'); fs.mkdirSync(dd); await F.download([{ name: 'dir1', path: '/ftpqa/dir1', dir: true }], dd);
+  S.ok('FTP: downloading a folder brings the whole tree down', fs.readFileSync(path.join(dd, 'dir1', 'in', 'x.txt'), 'utf8') === 'X' && noLeftovers(path.join(dd, 'dir1', 'in')));
+  const ce2 = await rejects(() => F.mkdir('/ftpqa/bad\r\nDELE /ftpqa/solo.bin')); S.ok('FTP: a folder name with a line break is refused and nothing else is sent', !!ce2 && /line break/.test(ce2.message) && (await F.read('/ftpqa/solo.bin')).data.length > 0, ce2 && ce2.message);
   await F.del('/ftpqa', true); S.ok('FTP recursive delete', !names(await F.list('/')).includes('ftpqa'));
   S.ok('FTP: reading a missing file is an error', !!(await rejects(() => F.read('/nope.txt'))));
   const par = await Promise.all([F.list('.'), F.list('.'), F.list('.')]); S.ok('FTP: parallel calls are serialised safely', par.every(x => x.items));

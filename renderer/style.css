@@ -72,6 +72,7 @@ button,input,select,textarea{font-family:inherit}
 .sftp .bar button{background:var(--p3);color:#cbd5e8;border:0;border-radius:4px;padding:3px 7px;cursor:pointer}
 .sftp .bar button:hover{background:#1c2338;color:var(--a1)}
 .sftp .path{background:var(--inp);border:1px solid var(--edge);color:#dfe6f5;margin:4px;padding:4px 6px;border-radius:4px;outline:none}
+.sftp .note{padding:5px 8px;font-size:11px;line-height:1.35;color:#ffd166;background:var(--p2);border-bottom:1px solid var(--line)}
 .sftp .files{flex:1;overflow:auto}.sftp .files.drop{outline:2px dashed var(--a1);outline-offset:-4px}
 .f{display:flex;padding:3px 8px;gap:6px;white-space:nowrap;cursor:default}
 .f:hover{background:var(--hov)}.f.sel{background:var(--sel)}

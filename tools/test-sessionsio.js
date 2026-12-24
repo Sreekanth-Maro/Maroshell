@@ -25,4 +25,8 @@ t('X11 forwarding counts as risky and is only imported when the user agrees', ()
   assert.strictEqual(keep[0].x11, true); assert.strictEqual(keep[0].x11Display, ':0'); assert.strictEqual(keep[1].x11, undefined, 'only a real true switches it on'); assert.strictEqual(keep[2].x11, undefined);
   assert.strictEqual(drop[0].x11, undefined); assert.strictEqual(drop[0].x11Display, undefined);
 });
+t('shellId is kept only as a short name, never a path or program', () => {
+  assert.strictEqual(imp([{ type: 'local', shellId: 'cmd' }])[0].shellId, 'cmd');
+  for (const bad of ['C:\\Windows\\System32\\calc.exe', '/bin/sh', '../x', 'a b', 'x'.repeat(30), '']) assert.strictEqual(imp([{ type: 'local', shellId: bad }])[0].shellId, undefined, bad);
+});
 console.log(`\n${n} passed` + (process.exitCode ? ', some FAILED' : ''));

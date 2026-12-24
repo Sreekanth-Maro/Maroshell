@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.8.1
+**Fixes: a stuck "SFTP: Permission denied", a choice of local shell, and Clear next to a remote desktop.**
+
+- **"SFTP: Permission denied" no longer sticks (and no longer appears just from `cd`).** After `docker cp` (or anything that leaves a folder you may enter but not list, or a root-only folder after `sudo`/`su`), "Follow terminal folder" tried to open that folder over SFTP and put an error in the status bar. The error also never went away, even after other folders opened fine. Now following the terminal is quiet: if the panel cannot open the terminal's folder it stays where it was and shows a small note inside the panel ("The terminal is in /x, which this panel cannot open (no permission for user)"), which disappears when the terminal returns to a folder it can show. Errors from things you do yourself (typing a path, double-clicking) still go to the status bar, and now clear themselves as soon as a folder opens.
+- **Local terminal: choose the shell.** The arrow beside **Local** (or a right-click on it) lists the shells on the computer: Windows PowerShell, Command Prompt (cmd), PowerShell 7 and Git Bash on Windows; the shells in `/etc/shells` on Linux. A **Local** session also has a *Shell* box. The page can only pick a name from that list, never a program path.
+- **Clear and Log with a remote desktop in the tab.** When an RDP (or VNC) pane had the focus, Clear and Log said "Open a terminal first" even with a terminal next to it. They now act on the terminal in the same tab, and when there is none they say that the pane is not a terminal.
+- FTP: tests for the folder-download rewrite from 2.7.3 (`tools/test-ftp.js`, a server that reports `../evil` and similar names; and against a real FTP server).
+- Tests: `tools/qa/ux-test.js` (21 checks, in the real app) covers all of the above; the macro test in `tools/qa/e2e.js` now checks that `macros.json` is encrypted. The SSH sections of the end-to-end suite (93 checks) and the encryption-password suite (62 checks) pass.
+
 ## 2.8.0
 **X11 forwarding.**
 

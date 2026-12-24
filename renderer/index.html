@@ -11,7 +11,7 @@
 <div id="titlebar"><img src="logo.svg" class="tlogo"><span>MaroShell</span><button id="updPill" class="hidden" title="A new version is available">⬆ Update</button></div>
 <div id="toolbar">
   <button id="btnNew" title="New session (Ctrl+N, or Ctrl+Shift+N in a terminal)"><span class="ic">＋</span>Session</button>
-  <button id="btnLocal" title="Local terminal (Ctrl+T, or Ctrl+Shift+T in a terminal)"><span class="ic">❯_</span>Local</button>
+  <button id="btnLocal" title="Local terminal (Ctrl+T, or Ctrl+Shift+T in a terminal). Right-click, or use the arrow, to choose PowerShell, Command Prompt, ..."><span class="ic">❯_</span>Local</button><button id="btnLocalMenu" class="dd" title="Choose the shell: PowerShell, Command Prompt, ..." style="padding-left:2px;padding-right:6px"><span class="ic"></span></button>
   <span class="sep"></span>
   <button id="btnSplit" class="dd" title="Split the terminal: right (Ctrl+Shift+D) or down (Ctrl+Shift+E)"><span class="ic">◫</span>Split</button>
   <button id="btnMacros" class="dd" title="Macros: record / play"><span class="ic">⏺</span>Macros</button>
@@ -57,6 +57,7 @@
     <button data-t="ssh" class="on">SSH</button><button data-t="telnet">Telnet</button><button data-t="mosh">Mosh</button><button data-t="rdp">RDP</button><button data-t="vnc">VNC</button><button data-t="ftp">FTP</button><button data-t="s3">S3</button><button data-t="serial">Serial</button><button data-t="wsl">WSL</button><button data-t="local">Local</button>
   </div>
   <div class="row"><label style="flex:1">Name <input id="f_name"></label><label style="flex:1">Folder / group <input id="f_folder" list="folders" placeholder="User sessions"><datalist id="folders"></datalist></label></div>
+  <label id="g_shell" class="hidden">Shell <select id="f_shell"><option value="">Default</option></select></label>
   <label id="g_wsl" class="hidden">WSL distribution (blank = default) <input id="f_distro" placeholder="Ubuntu"></label>
   <div id="g_s3" class="hidden">
     <div class="row"><label style="flex:1">Bucket (blank = list all buckets) <input id="f_bucket" spellcheck="false"></label><label style="flex:1">Region <input id="f_region" placeholder="us-east-1"></label></div>

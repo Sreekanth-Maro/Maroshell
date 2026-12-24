@@ -123,11 +123,20 @@ function setType(t) {
   if (t === 'serial') api.serialList().then(l => { const dl = $('comports'); dl.textContent = ''; for (const x of l) { const o = document.createElement('option'); o.value = x.path; o.textContent = x.name; dl.appendChild(o); } });
   refreshDlg();
 }
+let shellsLoaded = null;
+async function fillShells() { // the shells this computer has, for the Local session type
+  const sel = $('f_shell'), keep = sel.value;
+  if (!shellsLoaded) shellsLoaded = api.shells().catch(() => []);
+  const list = await shellsLoaded; sel.textContent = '';
+  const d = document.createElement('option'); d.value = ''; d.textContent = 'Default'; sel.appendChild(d);
+  for (const x of list) { const o = document.createElement('option'); o.value = x.id; o.textContent = x.name; sel.appendChild(o); }
+  sel.value = keep || sel.dataset.want || '';
+}
 function refreshDlg() {
   const t = dlgType, a = $('f_auth').value, show = (id, on) => $(id).classList.toggle('hidden', !on);
   document.querySelectorAll('#typeBar button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
   show('row_host', !['local', 'wsl', 's3'].includes(t));
-  show('g_wsl', t === 'wsl'); show('g_s3', t === 's3'); show('l_ftps', t === 'ftp');
+  show('g_shell', t === 'local'); if (t === 'local') fillShells(); show('g_wsl', t === 'wsl'); show('g_s3', t === 's3'); show('l_ftps', t === 'ftp');
   show('g_ssh', t === 'ssh'); show('g_auth', t === 'ssh');
   show('l_user', ['ssh', 'rdp', 'ftp', 'mosh', 's3'].includes(t));
   show('l_pass', ['rdp', 'vnc', 'ftp', 's3'].includes(t) || (t === 'ssh' && a === 'password'));
@@ -154,7 +163,7 @@ function openDlgNow(s) {
   $('f_user').value = s?.username || ''; $('f_auth').value = s?.authType || 'password';
   $('f_pass').value = s?.password || ''; $('f_key').value = s?.keyPath || ''; $('f_phrase').value = s?.passphrase || ''; $('f_cmd').value = s?.startup || '';
   $('f_tun').value = (s?.tunnels || []).map(t => `${t.lport}:${t.rhost}:${t.rport}`).join('\n');
-  $('f_log').checked = !!s?.log; $('f_x11').checked = !!s?.x11; $('f_x11d').value = s?.x11Display || ''; $('g_x11d').classList.toggle('hidden', !s?.x11); fillJump(); $('f_jump').value = s?.jump || ''; $('f_autorc').checked = s?.autoReconnect !== false; $('f_distro').value = s?.distro || ''; $('f_bucket').value = s?.bucket || ''; $('f_region').value = s?.region || ''; $('f_endpoint').value = s?.endpoint || ''; $('f_ftps').value = s?.ftps ? '1' : '';
+  $('f_shell').dataset.want = s?.shellId || ''; $('f_shell').value = s?.shellId || ''; $('f_log').checked = !!s?.log; $('f_x11').checked = !!s?.x11; $('f_x11d').value = s?.x11Display || ''; $('g_x11d').classList.toggle('hidden', !s?.x11); fillJump(); $('f_jump').value = s?.jump || ''; $('f_autorc').checked = s?.autoReconnect !== false; $('f_distro').value = s?.distro || ''; $('f_bucket').value = s?.bucket || ''; $('f_region').value = s?.region || ''; $('f_endpoint').value = s?.endpoint || ''; $('f_ftps').value = s?.ftps ? '1' : '';
   dlgType = s?.type || 'ssh'; $('f_port').value = s?.port || DEFPORT[dlgType] || 22; refreshDlg(); if (dlgType === 'serial') setType('serial');
   $('dlgErr').classList.add('hidden'); $('modal').classList.remove('hidden'); $('f_host').focus();
 }
@@ -163,6 +172,7 @@ function readDlg() {
   const host = $('f_host').value.trim();
   return { id: editing?.id, type: dlgType, folder: $('f_folder').value.trim(), name: $('f_name').value.trim() || (dlgType === 'local' ? 'Local shell' : dlgType === 's3' ? 'S3 ' + ($('f_bucket').value.trim() || 'buckets') : dlgType === 'wsl' ? 'WSL ' + ($('f_distro').value.trim() || 'default') : host), distro: $('f_distro').value.trim(), bucket: $('f_bucket').value.trim(), region: $('f_region').value.trim(), endpoint: $('f_endpoint').value.trim(), ftps: !!$('f_ftps').value,
     host, port: $('f_port').value.trim() === '' ? (DEFPORT[dlgType] || 22) : Number($('f_port').value), username: $('f_user').value.trim(), authType: $('f_auth').value,
+    shellId: dlgType === 'local' ? ($('f_shell').value || undefined) : undefined,
     log: dlgType === 'ssh' && $('f_log').checked ? true : undefined,
     x11: dlgType === 'ssh' && $('f_x11').checked ? true : undefined, x11Display: dlgType === 'ssh' && $('f_x11').checked ? ($('f_x11d').value.trim() || undefined) : undefined,
     jump: dlgType === 'ssh' ? ($('f_jump').value || undefined) : undefined, autoReconnect: dlgType === 'ssh' ? $('f_autorc').checked : undefined,
@@ -197,6 +207,13 @@ $('dlgOk').onclick = async () => { const s = await saveDlg(); if (s) connect(s);
 $('dlgTmp').onclick = () => { const s = readDlg(); if (!valid(s)) return; $('modal').classList.add('hidden'); connect(s); };
 $('btnNew').onclick = () => openDlg(null);
 $('btnLocal').onclick = () => connect({ type: 'local', name: 'Local shell' });
+// choose the shell for a local terminal (PowerShell, Command Prompt, PowerShell 7, Git Bash; on Linux the shells listed in /etc/shells)
+async function localMenu(e) {
+  const list = await api.shells(); if (!list.length) return setStatus('No shells found');
+  menu(e, list.map(s => [s.name, () => connect({ type: 'local', name: s.name, shellId: s.id })]));
+}
+$('btnLocalMenu').onclick = () => localMenu(btnPos($('btnLocal')));
+$('btnLocal').oncontextmenu = e => { e.preventDefault(); localMenu(e); };
 const recheck = () => { status = {}; renderTree(); setStatus('Checking connectivity…'); checkAll().then(() => setStatus('Connectivity checked')); };
 const doExport = async () => { if (!(await ensureUnlocked('Enter your encryption password to export your sessions.'))) return; try { const r = await api.sessions.export(); if (r?.error) setStatus(r.error); else if (r && r.count != null) setStatus(`Exported ${r.count} sessions`); } catch (e) { setStatus('Export failed: ' + e.message); } };
 const doImport = async () => { if (!(await ensureUnlocked('Enter your encryption password to import sessions.'))) return; try { const r = await api.sessions.import(); if (r?.error) setStatus(r.error); else if (r?.count != null) { setStatus(`Imported ${r.count} sessions`); loadSessions(); } } catch (e) { setStatus('Import failed: ' + e.message); } };
@@ -230,7 +247,7 @@ function activateWs(ws) {
   setTimeout(() => ws.leaves.forEach(l => { try { l.fit?.fit(); } catch {} }), 30);
 }
 function setFocus(t) {
-  activeId = t.id; setTimeout(refreshLogBtn, 0); activeWs = t.ws; t.ws.focus = t.id;
+  activeId = t.id; setTimeout(refreshLogBtn, 0); activeWs = t.ws; t.ws.focus = t.id; if (t.term) t.ws.lastTerm = t.id;
   t.ws.leaves.forEach(l => l.el.classList.toggle('focus', l === t));
   for (const m of $('monSlot').children) m.classList.toggle('cur', m === t.monEl); // only the focused pane's stats are shown
   if (t.term) t.term.focus(); else if (t.rfb) t.rfb.focus(); else if (t.cfg.type === 'rdp' && t.rdpStarted) api.rdp.cmd(t.id, { cmd: 'focus' });
@@ -291,7 +308,7 @@ async function connect(cfg, splitDir, replaceLeaf) {
   const ws = rep ? rep.ws : parent ? parent.ws : newWorkspace(cfg);
 
   const el = document.createElement('div'); el.className = 'leaf';
-  const panel = cls => `<div class="sftp ${cls}"><div class="bar"><button data-a="up" title="Parent">⬆</button><button data-a="ref" title="Refresh">⟳</button><button data-a="up2" title="Upload">⇧ Up</button><button data-a="down" title="Download selected">⇩ Down</button><button data-a="mk" title="New folder">＋📁</button><button data-a="del" title="Delete">🗑</button></div><input class="path">${type === 'ssh' ? '<label class="follow" title="When on, this panel jumps to the folder you cd into in the terminal (Linux servers)"><input type="checkbox" class="fol"> Follow terminal folder</label>' : ''}<div class="files"></div></div>`;
+  const panel = cls => `<div class="sftp ${cls}"><div class="bar"><button data-a="up" title="Parent">⬆</button><button data-a="ref" title="Refresh">⟳</button><button data-a="up2" title="Upload">⇧ Up</button><button data-a="down" title="Download selected">⇩ Down</button><button data-a="mk" title="New folder">＋📁</button><button data-a="del" title="Delete">🗑</button></div><input class="path">${type === 'ssh' ? '<label class="follow" title="When on, this panel jumps to the folder you cd into in the terminal (Linux servers)"><input type="checkbox" class="fol"> Follow terminal folder</label>' : ''}<div class="note hidden"></div><div class="files"></div></div>`;
   const body = type === 'vnc' ? '<div class="vnc"></div>'
     : type === 'rdp' ? '<div class="rdp"><div class="rdpmsg"></div></div>'
     : FILEONLY.includes(type) ? panel('full')
@@ -567,7 +584,7 @@ function setFollow(on) {
   setStatus(on ? 'SFTP panel follows the terminal folder' : 'Follow terminal folder off');
 }
 const isTermReply = d => /^\x1b\[[?>]?[\d;]*c$|^\x1b\[\d+;\d+R$|^\x1b\](?:4|10|11|12|104);[^\x07\x1b]*(?:\x07|\x1b\\)$|^\x1b\[\??[\d;]+\$y$|^\x1b\[[IO]$|^\x1bP[^]*\x1b\\$/.test(d);
-function followTo(t, p) { if (!followOn || !t || !t.sftpEl || !t.live || (t.cfg.type || 'ssh') !== 'ssh' || p === t.cwd) return; sftpGo(t, p); } // only SSH sessions have a file browser to follow
+function followTo(t, p) { if (!followOn || !t || !t.sftpEl || !t.live || (t.cfg.type || 'ssh') !== 'ssh') return; if (p === t.cwd) return sftpOk(t); sftpGo(t, p, false, true); } // back in the folder the panel already shows: nothing to open, and the note about the other folder is out of date // only SSH sessions have a file browser to follow
 api.cwd.onData((id, p) => followTo(tabs.get(id), p));
 // After "su -" / "sudo -i" the login user cannot read the root shell's folder on the server (another user's /proc), but that shell's prompt title
 // says it ("root@host: /etc"). Used only for another user on the same machine; titles from other machines (ssh from inside the terminal) are ignored.
@@ -654,11 +671,19 @@ async function startLog(t) {
   t.logOn = true; t.logStart = true; t.logBuf = ''; refreshLogBtn(); setStatus('Logging to ' + r.file); return true;
 }
 function stopLog(t) { if (!t.logOn) return; logFlush(t); t.logOn = false; api.log.stop(t.id); refreshLogBtn(); setStatus('Logging stopped'); }
-function refreshLogBtn() { const t = activeId && tabs.get(activeId); $('btnLog').classList.toggle('rec', !!(t && t.logOn)); }
-function clearTerm(t) { if (!t || !t.term) return setStatus('Open a terminal first'); t.term.clear(); t.term.focus(); setStatus('Screen cleared'); }
-$('btnClear').onclick = () => clearTerm(activeId && tabs.get(activeId));
+function refreshLogBtn() { const t = termTarget(); $('btnLog').classList.toggle('rec', !!(t && t.logOn)); }
+// The terminal a toolbar action (Clear, Log) should act on: the active pane when it is one; otherwise, when focus is on a remote desktop / VNC / file pane
+// in a split tab, the terminal in the same tab that was used last (so Clear does not say "open a terminal" with a terminal right next to it).
+function termTarget() {
+  const a = activeId && tabs.get(activeId); if (a && a.term) return a;
+  if (!a) return null;
+  const same = [...a.ws.leaves].filter(l => l.term);
+  return same.find(l => l.id === a.ws.lastTerm) || same[0] || null;
+}
+function clearTerm(t) { if (!t || !t.term) return setStatus(t ? 'This pane is not a terminal (' + (t.cfg.type || '').toUpperCase() + '). Clear works in terminal panes: SSH, Local, Telnet, Serial.' : 'Open a terminal first'); t.term.clear(); t.term.focus(); setStatus('Screen cleared'); }
+$('btnClear').onclick = () => clearTerm(termTarget() || (activeId && tabs.get(activeId)));
 const logMenuItems = t => t && t.term ? [['Clear screen', () => clearTerm(t)], [t.logOn ? '■ Stop logging' : '● Start logging to file', () => t.logOn ? stopLog(t) : startLog(t)], ['Open log folder', () => api.log.openFolder()]] : [];
-$('btnLog').onclick = e => { const t = activeId && tabs.get(activeId); if (!t || !t.term) return setStatus('Open a terminal first'); t.logOn ? stopLog(t) : startLog(t); };
+$('btnLog').onclick = e => { const t = termTarget(); if (!t) return setStatus(activeId && tabs.get(activeId) ? 'Logging works in terminal panes (SSH, Local, Telnet, Serial), not in this pane' : 'Open a terminal first'); t.logOn ? stopLog(t) : startLog(t); };
 api.ssh.onData((id, d) => { const t = tabs.get(id); if (t && t.term) { writeOutput(t, d); if (t.logOn) logFeed(t, d); } });
 api.ssh.onClosed((id, unexpected) => { const t = tabs.get(id); if (t && !t.term) { leafState(t, 'dead'); setStatus('Connection closed: ' + (t.cfg.name || t.cfg.host)); } else if (t && unexpected && t.cfg.type === 'ssh' && t.cfg.autoReconnect !== false) { leafState(t, 'dead'); t.term.writeln('\r\n\x1b[31m[connection lost]\x1b[0m'); autoReconnect(t); } else if (t) { leafState(t, 'dead'); t.term.writeln('\r\n\x1b[33m[Session closed — right-click the tab/pane header to reconnect]\x1b[0m'); } });
 api.ssh.onSftpReady(id => { const t = tabs.get(id); if (t) sftpGo(t, '.'); });
@@ -755,20 +780,34 @@ function setupSftp(t) {
     if (e.dataTransfer.files.length) report(await api.sftp.uploadFiles(t.id, t.cwd, [...e.dataTransfer.files]), 'Uploaded', t);
   });
 }
+// An SFTP error shown in the status bar is remembered, so the next folder that opens fine can take it away again (it used to stay there for good).
+function sftpFail(t, msg) { if (t) t.sftpErr = msg; setStatus(msg); }
+function sftpOk(t) {
+  const n = t.sftpEl.querySelector('.note'); if (n) { n.classList.add('hidden'); n.textContent = ''; }
+  if (t.sftpErr) { if ($('stext').textContent === t.sftpErr) setStatus(`Connected: ${t.cfg.name || t.cfg.host}`); t.sftpErr = null; }
+}
+const friendlyErr = (e, who) => /permission denied/i.test(e) ? `no permission for ${who || 'this user'}` : String(e).replace(/^Error:\s*/, '');
 function report(r, verb, t) {
-  if (!r.ok) return setStatus('SFTP error: ' + r.error);
+  if (!r.ok) return sftpFail(t, 'SFTP error: ' + r.error);
   if (r.data && r.data.canceled) return;
   setStatus(`${verb} ${r.data?.count ?? ''} item(s)`.trim()); if (t) sftpGo(t, t.cwd);
 }
 // auto = the quiet background refresh: it never shows errors, never starts a new navigation, redraws only when the folder really changed,
 // and keeps the selection and the scroll position
-async function sftpGo(t, dir, auto) {
+async function sftpGo(t, dir, auto, follow) {
   const seq = auto ? t.goSeq || 0 : (t.goSeq = (t.goSeq || 0) + 1);
   if (!auto) t.listing = seq;
   const r = await api.sftp.list(t.id, dir);
   if (!auto && t.listing === seq) t.listing = 0;
   if (seq !== t.goSeq || !tabs.has(t.id)) return; // a newer listing was requested meanwhile
-  if (!r.ok) return auto ? undefined : setStatus('SFTP: ' + r.error);
+  if (!r.ok) {
+    if (auto) return;
+    // Following the terminal is not something you asked for: a folder the login user may enter but not list (typical for what docker cp creates,
+    // or a root-only folder after su) must not raise an error. The panel stays where it was and says why, quietly, inside the panel.
+    if (follow) { const n = t.sftpEl.querySelector('.note'); if (n) { n.textContent = `🔒 The terminal is in ${dir}, which this panel cannot open (${friendlyErr(r.error, t.cfg.username)}). It stays on ${t.cwd}.`; n.classList.remove('hidden'); } return; }
+    return sftpFail(t, 'SFTP: ' + r.error);
+  }
+  if (!auto) sftpOk(t);
   const sig = JSON.stringify(r.data.items.map(i => [i.name, i.dir ? 1 : 0, i.size, i.mtime || 0]));
   if (auto && (r.data.path !== t.cwd || sig === t.sig)) return;
   const keep = auto ? new Set(t.sel.map(s => s.path)) : null, top = auto ? t.sftpEl.querySelector('.files').scrollTop : 0;

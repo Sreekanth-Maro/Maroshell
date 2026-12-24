@@ -107,6 +107,7 @@ The deeper end-to-end suites are in `tools/qa/`. They drive the real app over th
 
 - `e2e.js`, `files-test.js`, `sections2.js`: sign-in methods, tunnels, auto-reconnect, host keys, terminal features, file browsing, monitoring, serial (Linux), damaged data files and 600 saved sessions. Release 2.6.1 passed about 400 checks per platform on Windows and Linux.
 - `vault-theme-test.js`: the encryption password and themes in the real app (62 checks): the first-save prompt and its warning, no prompt at start, asked once when needed, wrong and right password, remember on this computer, change, turn off, every theme, layout unchanged, choice kept after a restart.
+- `ux-test.js`: following the terminal into folders the file panel cannot list (no error left in the status bar), the Local shell chooser, and Clear / Log next to a remote-desktop pane.
 - `vnc-clip-test.js`: VNC clipboard in both directions, no echo, unicode.
 - `monbar-test.js`: the monitoring bar sits on one line in the status bar and the session fills the freed space.
 - `soak.js` with `run-soak-real.ps1` and `sample.ps1`: an endurance harness for one protocol at a time (SSH, Telnet, local, FTP, FTPS, S3, VNC). It samples CPU, memory, threads and handles every minute, checks file integrity by checksum, reconnects on a schedule and writes a PASS / PASS WITH ISSUES / FAIL / INCOMPLETE verdict. Protocols can run in parallel against a real server (the runner asks for the password; nothing is written to the logs).

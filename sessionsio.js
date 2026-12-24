@@ -1,7 +1,7 @@
 // Pure helpers for importing a saved-sessions file (no Electron here, so tools/test-sessionsio.js can test them).
 const TYPES = ['ssh', 'telnet', 'mosh', 'rdp', 'vnc', 'ftp', 's3', 'serial', 'wsl', 'local'];
-const FIELDS = ['type', 'name', 'folder', 'host', 'port', 'username', 'authType', 'password', 'keyPath', 'passphrase', 'startup', 'tunnels', 'distro', 'bucket', 'region', 'endpoint', 'ftps', 'jump', 'autoReconnect', 'log', 'x11', 'x11Display'];
-const STRING_FIELDS = ['name', 'folder', 'host', 'username', 'keyPath', 'distro', 'bucket', 'region', 'endpoint', 'startup', 'password', 'passphrase', 'x11Display'];
+const FIELDS = ['type', 'name', 'folder', 'host', 'port', 'username', 'authType', 'password', 'keyPath', 'passphrase', 'startup', 'tunnels', 'distro', 'bucket', 'region', 'endpoint', 'ftps', 'jump', 'autoReconnect', 'log', 'x11', 'x11Display', 'shellId'];
+const STRING_FIELDS = ['name', 'folder', 'host', 'username', 'keyPath', 'distro', 'bucket', 'region', 'endpoint', 'startup', 'password', 'passphrase', 'x11Display', 'shellId'];
 const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
 
 // How many sessions in the file would type a command or open port forwards when connected.
@@ -16,6 +16,7 @@ function normalizeImport(incoming, { keepRisky = true, newId }) {
     for (const k of FIELDS) if (raw[k] !== undefined) s[k] = raw[k]; // whitelist: an imported file can never carry anything else (e.g. a custom shell to run)
     if (s.type !== undefined && !TYPES.includes(s.type)) s.type = 'ssh';
     for (const k of STRING_FIELDS) { if (s[k] !== undefined && s[k] !== null && typeof s[k] !== 'object') s[k] = String(s[k]); else delete s[k]; }
+    if (s.shellId !== undefined && !/^[\w.\-]{1,24}$/.test(s.shellId)) delete s.shellId; // only a short name; main maps it to an installed shell or refuses
     if (s.port !== undefined) { const n = Number(s.port); if (Number.isInteger(n) && n >= 1 && n <= 65535) s.port = n; else delete s.port; }
     if (!keepRisky) { delete s.startup; delete s.tunnels; delete s.x11; delete s.x11Display; }
     if (s.x11 !== undefined) s.x11 = s.x11 === true; if (s.x11 === false) delete s.x11;

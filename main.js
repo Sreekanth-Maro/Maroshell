@@ -761,6 +761,22 @@ function connectTelnet(tabId, cfg, resolve) {
   });
 }
 
+// The shells MaroShell offers for a local terminal. The page only ever sends an id from this list, never a program path.
+function localShells() {
+  const out = [], seen = new Set(), add = (id, name, exe, args) => { if (exe && !seen.has(id) && fs.existsSync(exe)) { seen.add(id); out.push({ id, name, exe, args: args || [] }); } };
+  if (IS_WIN) {
+    const sys = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+    add('powershell', 'Windows PowerShell', path.join(sys, 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
+    add('cmd', 'Command Prompt (cmd)', path.join(sys, 'cmd.exe'));
+    add('pwsh', 'PowerShell 7 (pwsh)', P.findExe(['pwsh.exe'], process.env.PATH || ''));
+    for (const base of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]) if (base) add('gitbash', 'Git Bash', path.join(base, 'Git', 'bin', 'bash.exe'), ['--login', '-i']);
+  } else {
+    let list = []; try { list = fs.readFileSync('/etc/shells', 'utf8').split('\n'); } catch {}
+    for (const l of list) { const f = l.trim(); if (f.startsWith('/') && !/nologin|false/.test(f)) add(path.basename(f).replace(/[^\w.\-]/g, '_'), path.basename(f), f); }
+  }
+  return out;
+}
+ipcMain.handle('local:shells', () => localShells().map(({ id, name }) => ({ id, name })));
 function connectLocal(tabId, cfg, resolve) {
   let pty; try { pty = require('node-pty'); } catch (e) { return resolve({ ok: false, error: 'Local terminal unavailable: ' + e.message }); }
   let args = [], shell; // the shell is chosen here, never taken from the page
@@ -775,6 +791,7 @@ function connectLocal(tabId, cfg, resolve) {
     shell = 'wsl.exe';
     if (cfg.distro) { if (!/^[\w.\-]+$/.test(cfg.distro)) return resolve({ ok: false, error: 'Invalid distribution name' }); args = ['-d', cfg.distro]; }
   }
+  if (!shell && cfg.type === 'local' && cfg.shellId) { const s = localShells().find(x => x.id === String(cfg.shellId)); if (!s) return resolve({ ok: false, error: 'That shell is not installed on this computer.' }); shell = s.exe; args = s.args; }
   if (!shell) shell = IS_WIN ? (fs.existsSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')) ? 'powershell.exe' : 'cmd.exe')
     : (process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : (fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh'));
   try {
