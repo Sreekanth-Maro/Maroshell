@@ -1,6 +1,6 @@
 {
   "name": "maroshell",
-  "version": "2.10.0",
+  "version": "2.10.1",
   "description": "MaroShell - SSH, SFTP, VNC, RDP and local terminal client for Windows, Linux and macOS",
   "main": "main.js",
   "author": "MaroConnect",
@@ -13,7 +13,8 @@
     "build:rdp": "node tools/build-rdphost.js",
     "smoke": "node tools/smoke.js",
     "test": "node tools/test-editor.js && node tools/test-sessionsio.js && node tools/test-vault.js && node tools/test-themes.js && node tools/test-platform.js && node tools/test-update.js && node tools/test-x11.js && node tools/test-ftp.js && node tools/test-forwards.js && node tools/test-importers.js",
-    "dist:mac": "electron-builder --mac dmg --x64 --arm64 --publish never"
+    "dist:mac": "electron-builder --mac dmg --x64 --arm64 --publish never",
+    "release:mac": "node tools/release-mac.js"
   },
   "build": {
     "appId": "com.maroshell.app",

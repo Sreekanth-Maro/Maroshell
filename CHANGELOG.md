@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.10.1
+**macOS updates itself with one click, like Windows and Linux; the website picks the right Mac download; PuTTY import fixed on Windows; clearer RDP message on a Mac.**
+
+- **One-click update on macOS.** *Update now* downloads the zip for your Mac (Apple Silicon or Intel, chosen automatically), checks it against the signed checksum list (and again before using it), unpacks it, signs it on your Mac (the same steps as `open-maroshell.command`), and swaps it in after MaroShell quits, putting the old copy back if the swap fails, then starts the new one. Needs MaroShell to be in a folder you can write to (Applications is fine); a copy opened straight from the download folder or a disk image is told to move into Applications first. macOS may ask for the Keychain password again after an update (*Always Allow*).
+- **Website: one Mac button.** The download page now shows one **Download for macOS** button like Windows and Linux; it chooses Apple Silicon or Intel for the visitor's Mac, and offers the other one as a small link.
+- **`npm run release:mac`** (`tools/release-mac.js`): after the workflow has published a release, one command builds both Mac zips, uploads them, rewrites and re-signs `SHA256SUMS.txt` and checks the result from the outside (`--dry-run`, `--verify-only`). Every release now has the same files for Windows, Linux and macOS.
+- **Fixed: PuTTY import on Windows found nothing.** A lost backslash in the registry path (in 2.10.0) made it always answer "No PuTTY sessions were found". Now checked against the real registry, and a test guards the spelling.
+- **Clearer RDP message on macOS.** When FreeRDP is not available the message now says why: most often the Intel (`x64`) download is installed on an Apple Silicon Mac, and it tells you to download the `mac-arm64` file (which has RDP built in). The install guide now states that `x64` does not mean "64-bit".
+- Tests: the macOS update helpers and the swap script (run with `sh`: replaces, waits for the old app, rolls back) in `tools/test-platform.js`.
+
 ## 2.10.0
 **File transfers with progress, queue and cancel; remote and SOCKS5 port forwards; SSH agent forwarding; import from OpenSSH / PuTTY / MobaXterm; a built-in SSH key generator.**
 

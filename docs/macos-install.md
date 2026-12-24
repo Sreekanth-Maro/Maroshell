@@ -27,6 +27,8 @@ MaroShell runs on **macOS 13 (Ventura) or newer**, on both Apple Silicon (M1, M2
    - Apple Silicon: `MaroShell-<version>-mac-arm64.zip`
    - Intel: `MaroShell-<version>-mac-x64.zip`
 
+> **"x64" does not mean "64-bit".** Every Mac is 64-bit. `x64` is the file for old **Intel** Macs only. If your Mac says *Apple M1 / M2 / M3 / M4* (any Mac from late 2020 on), you need **arm64**. The x64 file also works on Apple Silicon (through Apple's Rosetta), but it is slower and has **no built-in RDP**.
+
 Safari may say it is "not commonly downloaded" or ask you to confirm the download. Allow it.
 
 **Optional: check that the download is genuine.** In Terminal run:
@@ -153,7 +155,7 @@ Everything else — SSH, SFTP, FTP/FTPS, S3, Telnet, VNC, serial ports, RDP (App
 
 ## Updating and removing
 
-**Update.** MaroShell on a Mac cannot replace itself (that also needs Apple's signature). When the **Update** badge appears, click it, download the new zip from the release page, and repeat Steps 2–6. Your sessions and settings are kept.
+**Update.** MaroShell updates itself, like on Windows and Linux: when the **⬆ Update** badge appears, click it and choose **Update now**. It downloads the right file for your Mac, checks it, installs it and restarts. Keep the app in your **Applications** folder (or any folder you can write to) for this to work; if it was opened straight from the downloaded folder or a disk image, drag it into Applications first. Afterwards macOS may ask for your Keychain password once more (choose *Always Allow*). Your sessions and settings are kept. If an update cannot be applied, the dialog says why, and you can always download the zip from the release page and repeat Steps 2–6.
 
 **Remove.** Drag `MaroShell.app` to the Bin. Your saved sessions and settings stay in `~/Library/Application Support/maroshell`; delete that folder too if you want them gone. To remove the Keychain key, open **Keychain Access**, search for *Safe Storage* and delete the MaroShell item.
 

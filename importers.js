@@ -5,6 +5,7 @@
 const path = require('path');
 const FWD = require('./renderer/forwards.js');
 
+const PUTTY_REG = 'HKCU\\Software\\SimonTatham\\PuTTY\\Sessions'; // where PuTTY keeps its saved sessions on Windows
 const isWild = p => /[*?]/.test(p);
 const globToRe = g => new RegExp('^' + String(g).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i');
 const unquote = v => { v = String(v).trim(); const m = /^"(.*)"$/.exec(v); return m ? m[1] : v; };
@@ -181,4 +182,4 @@ function decodeText(buf) {
   return buf.toString('utf8').replace(/^\uFEFF/, '');
 }
 
-module.exports = { parseSshConfig, parsePutty, parsePuttyReg, parsePuttyFile, parseMobaxterm, decodeText, configLines, globToRe };
+module.exports = { PUTTY_REG, parseSshConfig, parsePutty, parsePuttyReg, parsePuttyFile, parseMobaxterm, decodeText, configLines, globToRe };

@@ -183,4 +183,9 @@ t('everything an importer produces goes through the normal import rules (whiteli
   assert.ok(SIO.riskyCount(r.sessions) >= 2, 'forwards, agent forwarding and X11 make an imported file "risky"');
   const safe = SIO.normalizeImport(r.sessions, { keepRisky: false, newId: () => 'z' + (++id) }); assert.ok(safe.every(s => !s.tunnels && !s.agentForward && !s.x11));
 });
+t('the PuTTY registry key is spelled right and is the one main.js queries (a lost backslash once made the import find nothing)', () => {
+  assert.strictEqual(I.PUTTY_REG, 'HKCU\\Software\\SimonTatham\\PuTTY\\Sessions');
+  const main = require('fs').readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8'); assert.ok(main.includes("execFile('reg', ['query', IMP.PUTTY_REG, '/s']"), 'main.js must use IMP.PUTTY_REG');
+  assert.ok(!/HKCU[^\\'"]*Software/.test(main), 'no hand-written registry path may be left in main.js');
+});
 console.log(`\n${n} passed` + (process.exitCode ? ', some FAILED' : ''));

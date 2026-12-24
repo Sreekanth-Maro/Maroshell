@@ -79,6 +79,21 @@ function freerdpInstallPlan(has, aptHasV3) {
 
 // Which release asset the one-click update downloads on this platform.
 const UPDATE_ASSET = { exe: /^MaroShell-Setup-.*\.exe$/, appimage: /^MaroShell-.*-linux-x64\.AppImage$/, deb: /^MaroShell-.*-linux-x64\.deb$/ };
-const updateAssetRe = kind => UPDATE_ASSET[kind];
+// macOS: one zip per CPU type; the running program's own type picks the file (an Intel build under Rosetta keeps updating itself with the Intel zip)
+const updateAssetRe = (kind, arch = process.arch) => kind === 'mac' ? new RegExp('^MaroShell-.*-mac-' + (arch === 'arm64' ? 'arm64' : 'x64') + '\\.zip$') : UPDATE_ASSET[kind];
 
-module.exports = { IS_WIN, IS_LINUX, IS_MAC, withBrew, bundledFreerdp, cleanEnv, findExe, FREERDP_BINS, freerdpMajor, freerdpArgs, freerdpExplain, freerdpInstallPlan, updateAssetRe };
+// ---- macOS self-update. The app is not notarized, but it is signed on the user's own Mac (ad hoc) like the setup script does, and a file written by the
+// app itself carries no "downloaded from the internet" flag, so Gatekeeper never sees it. The running copy cannot be replaced while it runs: a small
+// shell script waits for it to quit, swaps the folders (putting the old one back if that fails) and opens the new one.
+const macAppBundle = (execPath = process.execPath) => { const m = /^(.*\.app)\/Contents\/MacOS\/[^/]+$/.exec(String(execPath).replace(/\\/g, '/')); return m ? m[1] : null; };
+// A freshly downloaded app that was never moved runs from a read-only, randomised "translocation" folder (and one opened from a disk image from /Volumes): it cannot be replaced there.
+const macTranslocated = p => /\/AppTranslocation\//.test(String(p)) || String(p).startsWith('/Volumes/');
+// run as:  sh -c MAC_SWAP_SCRIPT sh <pid of the app> <old .app> <new .app> <temp folder> [opener]
+const MAC_SWAP_SCRIPT = [
+  'i=0; while kill -0 "$1" 2>/dev/null && [ "$i" -lt 120 ]; do sleep 0.5; i=$((i+1)); done',
+  'bak="$2.old.$$"',
+  'if mv "$2" "$bak"; then if mv "$3" "$2"; then rm -rf "$bak" "$4"; else mv "$bak" "$2"; fi; fi',
+  '"${5:-open}" "$2"'
+].join('\n');
+
+module.exports = { IS_WIN, IS_LINUX, IS_MAC, withBrew, bundledFreerdp, macAppBundle, macTranslocated, MAC_SWAP_SCRIPT, cleanEnv, findExe, FREERDP_BINS, freerdpMajor, freerdpArgs, freerdpExplain, freerdpInstallPlan, updateAssetRe };

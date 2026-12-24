@@ -29,7 +29,7 @@ footer{padding:30px 20px 60px;color:#6b7488;font-size:14px;border-top:1px solid 
   <p class="sub">One very dark, tabbed terminal for everything you connect to: SSH · SFTP · Telnet · Mosh · RDP · VNC · FTP · S3 · Serial · local shell. Windows, Linux and macOS.</p>
   <a class="btn" id="dl" href="#">Download for Windows</a> <a class="btn" id="dlx" href="#">Download for Linux (AppImage)</a> <a class="btn" id="dlm" href="#">Download for macOS (Apple Silicon)</a>
   <div class="note" id="ver">Free for personal and commercial use · Windows 10/11 · Linux · macOS 13+ · 64-bit</div>
-  <div class="note"><a id="dld" href="#" style="color:#8d97ab">Debian / Ubuntu: .deb package</a> · <a id="dlmi" href="#" style="color:#8d97ab">macOS Intel</a> · <a id="dlms" href="#" style="color:#8d97ab">macOS install steps</a></div>
+  <div class="note"><a id="dld" href="#" style="color:#8d97ab">Debian / Ubuntu: .deb package</a> · <a id="dlmi" href="#" style="color:#8d97ab">other Mac</a> · <a id="dlms" href="#" style="color:#8d97ab">macOS install steps</a></div>
 </div>
 <section>
   <img class="shot" src="screenshot.png" alt="MaroShell screenshot">
@@ -67,9 +67,19 @@ if (location.hostname.endsWith('github.io') && repo) {
     const ai = lin(/\.AppImage$/i), deb = lin(/\.deb$/i);
     if (ai) { document.getElementById('dlx').href = ai.browser_download_url; document.getElementById('dlx').textContent = 'Download ' + rel.tag_name + ' for Linux (AppImage)'; } else document.getElementById('dlx').style.display = 'none';
     if (deb) document.getElementById('dld').href = deb.browser_download_url; else document.getElementById('dld').style.display = 'none';
+    // one macOS button, like Windows and Linux: it picks the build for this Mac's chip (Chrome tells us; otherwise the graphics name does; unknown = Apple Silicon, the common case)
     const macA = lin(/mac-arm64\.zip$/i), macX = lin(/mac-x64\.zip$/i);
-    if (macA) { document.getElementById('dlm').href = macA.browser_download_url; document.getElementById('dlm').textContent = 'Download ' + rel.tag_name + ' for macOS (Apple Silicon)'; } else document.getElementById('dlm').style.display = 'none';
-    if (macX) document.getElementById('dlmi').href = macX.browser_download_url; else document.getElementById('dlmi').style.display = 'none';
+    const macChip = async () => {
+      try { if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) { const h = await navigator.userAgentData.getHighEntropyValues(['architecture']); if (h.architecture) return h.architecture === 'arm' ? 'arm' : 'intel'; } } catch (e) {}
+      try { const gl = document.createElement('canvas').getContext('webgl'), x = gl && gl.getExtension('WEBGL_debug_renderer_info'), r = x ? String(gl.getParameter(x.UNMASKED_RENDERER_WEBGL)) : ''; if (/Intel|AMD|Radeon|NVIDIA/i.test(r)) return 'intel'; } catch (e) {}
+      return 'arm';
+    };
+    macChip().then(chip => {
+      const main = chip === 'intel' ? (macX || macA) : (macA || macX), other = main === macA ? macX : macA, isArm = main === macA;
+      const b = document.getElementById('dlm'), o = document.getElementById('dlmi');
+      if (main) { b.href = main.browser_download_url; b.textContent = 'Download ' + rel.tag_name + ' for macOS (' + (isArm ? 'Apple Silicon' : 'Intel') + ')'; } else b.style.display = 'none';
+      if (other) { o.href = other.browser_download_url; o.textContent = isArm ? 'Mac with an Intel chip' : 'Mac with Apple Silicon (M1 and later)'; } else o.style.display = 'none';
+    });
     const a = (rel.assets || []).find(x => /Setup.*\.exe$/i.test(x.name)); if (!a) return;
     document.getElementById('dl').href = a.browser_download_url;
     document.getElementById('dl').textContent = 'Download ' + rel.tag_name + (rel.prerelease ? ' (beta)' : '') + ' for Windows';

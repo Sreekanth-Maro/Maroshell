@@ -229,7 +229,7 @@ ipcMain.handle('sessions:import-from', serial(async (_e, kind) => {
     } else if (kind === 'putty') {
       let list = [];
       if (IS_WIN) {
-        const out = await new Promise(r => execFile('reg', ['query', 'HKCU\Software\SimonTatham\PuTTY\Sessions', '/s'], { encoding: 'utf8', timeout: 15000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (_e2, so) => r(so || '')));
+        const out = await new Promise(r => execFile('reg', ['query', IMP.PUTTY_REG, '/s'], { encoding: 'utf8', timeout: 15000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (_e2, so) => r(so || '')));
         list = IMP.parsePuttyReg(out);
       } else {
         const d = path.join(os.homedir(), '.putty', 'sessions');
@@ -386,7 +386,11 @@ const isNewer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; 
 // How this copy of MaroShell can update itself: Windows installer, Linux AppImage (swap the file), Linux .deb (install through the system's password prompt).
 function updateHow() {
   if (IS_WIN) return { kind: 'exe' };
-  if (IS_MAC) return { kind: null, why: 'On macOS, download the new zip from the release page and repeat the install steps (the app is not notarized, so it cannot replace itself).' };
+  if (IS_MAC) {
+    const b = P.macAppBundle(); if (!b) return { kind: null, why: 'This copy is not running from an app folder, so it cannot update itself. Download the new zip from the release page.' };
+    if (P.macTranslocated(b)) return { kind: null, why: 'macOS is running MaroShell from a locked temporary place (a disk image, or the folder it was just downloaded to). Drag MaroShell into Applications, open it from there, and it can update itself.' };
+    try { fs.accessSync(path.dirname(b), fs.constants.W_OK); fs.accessSync(b, fs.constants.W_OK); return { kind: 'mac' }; } catch { return { kind: null, why: 'The folder that holds MaroShell is not writable by you, so it cannot replace itself. Download the new zip from the release page.' }; }
+  }
   if (!IS_LINUX) return { kind: null, why: 'Self-update is not available on this system.' };
   if (process.env.APPIMAGE) { try { fs.accessSync(path.dirname(process.env.APPIMAGE), fs.constants.W_OK); return { kind: 'appimage' }; } catch { return { kind: null, why: 'The folder holding the AppImage is not writable, so it cannot replace itself.' }; } }
   let pkg = false; try { require('child_process').execFileSync('dpkg-query', ['-S', process.execPath], { stdio: 'ignore', timeout: 5000 }); pkg = true; } catch {}
@@ -440,8 +444,27 @@ async function installUpdate() {
   if (!(await closeEditor())) return { ok: false, error: 'Save or close the files open in MaroText first, then update again.' };
   const u = pendingUpdate;
   if (!u || !u.exe || !u.sums || !u.sig || !u.exe.startsWith(UPDATE_PREFIX) || !u.sums.startsWith(UPDATE_PREFIX) || !u.sig.startsWith(UPDATE_PREFIX)) return { ok: false, error: 'no update is available' };
-  if (!app.isPackaged) return { ok: false, error: 'one-click update works in the installed app only' };
+  if (!app.isPackaged && !(IS_MAC && P.macAppBundle())) return { ok: false, error: 'one-click update works in the installed app only' }; // the macOS zip runs under Electron's own program name, so isPackaged is false there
   try {
+    if (IS_MAC && u.kind === 'mac') { // zip: download + verify, unpack, sign on this Mac, swap after we quit
+      const bundle = P.macAppBundle(), tmpDir = privateTemp(), dest = path.join(tmpDir, path.basename(new URL(u.exe).pathname)), out = path.join(tmpDir, 'new');
+      const run = (cmd, args) => new Promise((res, rej) => execFile(cmd, args, { timeout: 180000, maxBuffer: 8 * 1024 * 1024 }, (e, so, se) => e ? rej(new Error(cmd + ' failed: ' + String(se || e.message).trim().slice(0, 200))) : res(so)));
+      const walk = (d, f) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p0 = path.join(d, e.name); if (e.isDirectory()) walk(p0, f); else if (e.isFile()) f(p0, e.name); } };
+      try {
+        let want = ''; await dl(u, dest, p => send('update:progress', Math.min(95, p)), { onHash: h => { want = h; } });
+        if ((await sha256File(dest)) !== want) throw new Error('the downloaded file changed after it was checked, so it was deleted');
+        fs.mkdirSync(out); await run('ditto', ['-x', '-k', dest, out]);
+        const fresh = path.join(out, 'MaroShell.app'); if (!fs.existsSync(path.join(fresh, 'Contents', 'MacOS'))) throw new Error('the downloaded zip does not contain MaroShell.app');
+        await run('xattr', ['-cr', fresh]); // the same steps as open-maroshell.command, on this Mac: Apple Silicon only runs signed code
+        const sign = []; for (const sub of ['app', 'freerdp']) { const d = path.join(fresh, 'Contents', 'Resources', sub); if (fs.existsSync(d)) walk(d, (p0, n) => { if (sub === 'freerdp' || /\.(node|dylib)$/.test(n) || n === 'spawn-helper') sign.push(p0); }); }
+        for (const f of sign) await run('codesign', ['--force', '--sign', '-', f]);
+        await run('codesign', ['--force', '--deep', '--sign', '-', fresh]); await run('codesign', ['--verify', '--deep', '--strict', fresh]);
+        send('update:progress', 100);
+        spawn('/bin/sh', ['-c', P.MAC_SWAP_SCRIPT, 'sh', String(process.pid), bundle, fresh, tmpDir], { detached: true, stdio: 'ignore' }).unref();
+      } catch (e) { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {} return { ok: false, error: e.message }; }
+      setTimeout(() => app.quit(), 1000);
+      return { ok: true };
+    }
     if (IS_LINUX && u.kind === 'deb') { // .deb: download, verify, install through polkit (graphical password prompt), relaunch
       const tmpDir = privateTemp(), dest = path.join(tmpDir, path.basename(new URL(u.exe).pathname));
       await dl(u, dest, p => send('update:progress', p));
@@ -516,6 +539,8 @@ async function verifyHost(host, port, hash) {
 }
 ipcMain.handle('hosts:forget', (_e, host, port) => { try { const kh = readJson('known_hosts.json', {}); delete kh[`${host}:${port}`]; writeJson('known_hosts.json', kh); } catch {} });
 
+// true on an Apple Silicon Mac, even for a program running under Rosetta (then process.arch says x64)
+let macArmCache; const macArm = () => { if (macArmCache === undefined) { try { macArmCache = require('child_process').execFileSync('sysctl', ['-n', 'hw.optional.arm64'], { encoding: 'utf8', timeout: 2000 }).trim() === '1'; } catch { macArmCache = false; } } return macArmCache; };
 // macOS: a program started from the Dock does not inherit DISPLAY; XQuartz keeps it in launchd (a socket path such as /private/tmp/com.apple.launchd.x/org.xquartz:0)
 const macDisplay = () => { try { return require('child_process').execFileSync('launchctl', ['getenv', 'DISPLAY'], { encoding: 'utf8', timeout: 3000 }).trim(); } catch { return ''; } };
 // ---------- remote monitoring (like MobaXterm's bottom bar): one small read-only command over a second SSH channel ----------
@@ -1006,7 +1031,12 @@ setInterval(() => {
 }, 300);
 function startFreerdp(id, cfg, rect) {
   const fr = freerdpBin(P.cleanEnv()), env = fr && fr.env, bin = fr && fr.bin;
-  if (!bin && IS_MAC) return { ok: false, missing: true, canInstall: false, hint: 'brew install freerdp', error: 'RDP on macOS needs FreeRDP (the remote desktop opens in its own window), which is not installed on this computer.' };
+  if (!bin && IS_MAC) { // say which copy of MaroShell this is: the usual cause is the Intel download on an Apple Silicon Mac (it has no FreeRDP inside)
+    const dir = freerdpDir(), has = fs.existsSync(dir), appleSilicon = macArm();
+    const why = process.arch === 'x64' && appleSilicon ? ' This is the Intel (x64) download of MaroShell running on an Apple Silicon Mac. Download the "mac-arm64" file instead: it has RDP built in and also runs much faster.'
+      : process.arch === 'x64' ? ' This is the Intel (x64) download, which does not include FreeRDP yet.' : !has ? ' The FreeRDP folder is missing from this copy of MaroShell (' + dir + '): download the "mac-arm64" file again.' : ' The FreeRDP program is not inside the FreeRDP folder (' + dir + '): download the "mac-arm64" file again.';
+    return { ok: false, missing: true, canInstall: false, hint: 'brew install freerdp', error: 'RDP on macOS needs FreeRDP (the remote desktop opens in its own window), which is not available in this copy of MaroShell.' + why };
+  }
   if (!bin) { const plan = freerdpPlan(); return { ok: false, missing: true, canInstall: !!plan && !!P.findExe(['pkexec'], P.cleanEnv().PATH), hint: plan ? plan.shown : 'install the FreeRDP package for your distribution', error: 'RDP on Linux needs FreeRDP, which is not installed on this computer.' }; }
   const user = String(cfg.username || ''), pw = String(cfg.password || '');
   if (/[\r\n\0]/.test(user + pw)) return { ok: false, error: 'The user name or password contains a character RDP cannot use' };

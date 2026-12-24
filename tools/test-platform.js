@@ -49,4 +49,42 @@ t('bundledFreerdp picks the program that ships inside the app, per platform', ()
   assert.strictEqual(P.bundledFreerdp('/r/freerdp', 'darwin', have(['/r/freerdp/bin/sdl-freerdp'])), path.join('/r/freerdp', 'bin', 'sdl-freerdp'));
   assert.strictEqual(P.bundledFreerdp('/r/freerdp', 'darwin', have([])), null); assert.strictEqual(P.bundledFreerdp('/r/freerdp', 'win32', have(['/r/freerdp/bin/xfreerdp3'])), null);
 });
+t('macOS update: the zip for this CPU type is picked, never the other one', () => {
+  const names = ['MaroShell-2.10.1-mac-arm64.zip', 'MaroShell-2.10.1-mac-x64.zip', 'MaroShell-Setup-2.10.1.exe', 'MaroShell-2.10.1-linux-x64.AppImage', 'SHA256SUMS.txt'];
+  const pick = arch => names.filter(n => P.updateAssetRe('mac', arch).test(n));
+  assert.deepStrictEqual(pick('arm64'), ['MaroShell-2.10.1-mac-arm64.zip']); assert.deepStrictEqual(pick('x64'), ['MaroShell-2.10.1-mac-x64.zip']); assert.deepStrictEqual(pick('ia32'), ['MaroShell-2.10.1-mac-x64.zip']);
+  assert.ok(P.updateAssetRe('exe').test('MaroShell-Setup-2.10.1.exe') && !P.updateAssetRe('exe').test('MaroShell-2.10.1-mac-x64.zip'));
+});
+t('macAppBundle finds the .app that holds the running program, macTranslocated spots a locked copy', () => {
+  assert.strictEqual(P.macAppBundle('/Applications/MaroShell.app/Contents/MacOS/Electron'), '/Applications/MaroShell.app');
+  assert.strictEqual(P.macAppBundle('/Users/me/My Apps/MaroShell.app/Contents/MacOS/Electron'), '/Users/me/My Apps/MaroShell.app');
+  assert.strictEqual(P.macAppBundle('/usr/local/bin/node'), null); assert.strictEqual(P.macAppBundle('C:\\x\\electron.exe'), null);
+  assert.ok(P.macTranslocated('/private/var/folders/ab/xyz/T/AppTranslocation/1234-ABCD/d/MaroShell.app')); assert.ok(P.macTranslocated('/Volumes/MaroShell 2.10/MaroShell.app'));
+  assert.ok(!P.macTranslocated('/Applications/MaroShell.app') && !P.macTranslocated('/Users/me/Downloads/MaroShell.app'));
+});
+// the swap script, run for real with sh (skipped where there is no sh): waits for the old program, swaps the folders, falls back, opens the app
+const hasSh = require('child_process').spawnSync('sh', ['-c', 'exit 0']).status === 0;
+if (hasSh) {
+  const fs = require('fs'), os = require('os'), cp = require('child_process'), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'maro-swap-'));
+  const mkApp = (name, ver) => { const d = path.join(tmp, name); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'version'), ver); return d; };
+  const opener = path.join(tmp, 'opener.sh'); fs.writeFileSync(opener, '#!/bin/sh\necho "$1" >> "' + path.join(tmp, 'opened.log').replace(/\\/g, '/') + '"\n', { mode: 0o755 });
+  const swap = (pid, oldApp, newApp, work) => cp.spawnSync('sh', ['-c', P.MAC_SWAP_SCRIPT, 'sh', String(pid), oldApp.replace(/\\/g, '/'), newApp.replace(/\\/g, '/'), work.replace(/\\/g, '/'), opener.replace(/\\/g, '/')], { encoding: 'utf8', timeout: 20000 });
+  t('the swap script replaces the old app with the new one, cleans up and opens it', () => {
+    const o = mkApp('old1.app', 'v1'), nw = mkApp('work1/new/MaroShell.app', 'v2'), work = path.join(tmp, 'work1'), pid = process.pid + 999999; // a pid that does not exist: nothing to wait for
+    const r = swap(pid, o, nw, work); assert.strictEqual(r.status, 0, r.stderr);
+    assert.strictEqual(fs.readFileSync(path.join(o, 'version'), 'utf8'), 'v2'); assert.ok(!fs.existsSync(work), 'temp folder removed'); assert.deepStrictEqual(fs.readdirSync(tmp).filter(n => /\.old\./.test(n)), [], 'no backup left');
+    assert.ok(/old1\.app/.test(fs.readFileSync(path.join(tmp, 'opened.log'), 'utf8')), 'the app was opened');
+  });
+  if (process.platform === 'win32') console.log('SKIP it waits for the running app to quit (Git Bash cannot signal Windows process ids; runs on Linux and macOS)'); else t('it waits for the running app to quit before touching anything', () => {
+    const o = mkApp('old2.app', 'v1'), nw = mkApp('work2/new/MaroShell.app', 'v2'), work = path.join(tmp, 'work2');
+    const sleeper = cp.spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 1500)'], { stdio: 'ignore' }); const t0 = Date.now(); const r = swap(sleeper.pid, o, nw, work);
+    assert.strictEqual(r.status, 0, r.stderr); assert.ok(Date.now() - t0 >= 1000, 'it waited ' + (Date.now() - t0) + ' ms'); assert.strictEqual(fs.readFileSync(path.join(o, 'version'), 'utf8'), 'v2');
+  });
+  t('if the new app cannot be moved in, the old one is put back and still opened', () => {
+    const o = mkApp('old3.app', 'v1'), work = path.join(tmp, 'work3'); fs.mkdirSync(work, { recursive: true });
+    const r = swap(process.pid + 999999, o, path.join(tmp, 'does-not-exist.app'), work); assert.strictEqual(r.status, 0, r.stderr);
+    assert.strictEqual(fs.readFileSync(path.join(o, 'version'), 'utf8'), 'v1', 'the old app is back'); assert.deepStrictEqual(fs.readdirSync(tmp).filter(n => /\.old\./.test(n)), []); assert.ok(fs.existsSync(work), 'the temp folder is kept for inspection');
+  });
+  process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });
+}
 console.log(`\n${n} passed` + (process.exitCode ? ', some FAILED' : ''));
