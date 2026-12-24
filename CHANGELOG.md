@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.10.2
+**No functional changes: a release to test the one-click update on macOS.**
+
+- Published so that a Mac running 2.10.1 can update to it from inside the app (Settings → Check for updates… → Update now) for the first time. Nothing else changed.
+
 ## 2.10.1
 **macOS updates itself with one click, like Windows and Linux; the website picks the right Mac download; PuTTY import fixed on Windows; clearer RDP message on a Mac.**
 
