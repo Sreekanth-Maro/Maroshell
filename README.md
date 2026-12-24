@@ -38,11 +38,62 @@ Every release on the [Releases page](https://github.com/Sreekanth-Maro/Maroshell
 | **Windows 10/11** (64-bit) | `MaroShell-Setup-<version>.exe` | Run it (no admin rights needed). The installer is **not code-signed**, so SmartScreen may warn: choose *More info → Run anyway*. Uninstalling keeps your sessions. |
 | **Linux** (any distro, 64-bit) | `MaroShell-<version>-linux-x64.AppImage` | `chmod +x MaroShell-*.AppImage && ./MaroShell-*.AppImage`. No install needed, and it can update itself in one click. |
 | **Debian / Ubuntu** | `MaroShell-<version>-linux-x64.deb` | `sudo apt install ./MaroShell-*-linux-x64.deb`. Updates itself too, asking for your password. |
-| **macOS** 12+ (Apple Silicon and Intel) | `MaroShell-<version>-mac-arm64.dmg` (M1 and later) or `MaroShell-<version>-mac-x64.dmg` (Intel) | Open the disk image and drag MaroShell into Applications. The app is **not notarized by Apple**, so the first time: right-click MaroShell → **Open** → Open, or, if macOS only offers *Done*, go to System Settings → Privacy & Security → **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/MaroShell.app` once. It does not update itself: when the update badge appears, download the new `.dmg` from the release page. |
+| **macOS** 13+ | `MaroShell-<version>-mac-arm64.zip` (Apple Silicon: M1 and later) or `MaroShell-<version>-mac-x64.zip` (Intel) | Unzip, then in Terminal run `bash open-maroshell.command` in that folder. The app is **not notarized by Apple**, so macOS shows security warnings and asks for your Mac password for the Keychain: follow **[macOS, step by step](#macos-step-by-step)**. No self-update: download the next zip and repeat. |
 
 **Linux extras (all optional):** RDP works out of the box because both Linux downloads include their own FreeRDP (a system FreeRDP is used only if the bundled one is missing). `mosh` is needed for Mosh sessions, `gnome-keyring` or KWallet so saved passwords are encrypted (not needed if you use your own encryption password, but needed for "Remember it on this computer"), and your user must be in the `dialout` group for serial ports. The Linux builds need glibc 2.39 or newer (Ubuntu 24.04+, Debian 13+, Fedora 40+).
 
 **All versions:** every released version is listed at [github.com/Sreekanth-Maro/Maroshell/tags](https://github.com/Sreekanth-Maro/Maroshell/tags). To get the installer for a version, open it from there (or from the Releases page) and download `MaroShell-Setup-<version>.exe` under *Assets*. The *Source code* archives are not the installer.
+
+## macOS, step by step
+
+MaroShell for macOS is **not signed with an Apple Developer ID and not notarized** (Apple charges US$99 a year for that). The app is the same code that runs on Windows and Linux, but macOS cannot check who made it, so it shows warnings the first time. Nothing is wrong with the file: you only have to allow it once. Needs **macOS 13 (Ventura) or newer**.
+
+### 1. Download the right file
+Apple menu → **About This Mac**. Under *Chip*: **Apple M1, M2, M3, M4 …** → download `MaroShell-<version>-mac-arm64.zip`. **Intel** → download `MaroShell-<version>-mac-x64.zip`. (Both are on the [Releases page](https://github.com/Sreekanth-Maro/Maroshell/releases).)
+
+*Optional but recommended: check the download.* In Terminal: `shasum -a 256 ~/Downloads/MaroShell-*-mac-arm64.zip` and compare the result with the line for that file in `SHA256SUMS.txt` on the same release page.
+
+### 2. Unzip it
+Double-click the zip in Downloads (Safari may already have done it). You get a folder with `MaroShell.app`, `open-maroshell.command` and `README-FIRST.txt`. Use Finder's unzip, not the `unzip` command in Terminal (it can damage the app's internal links).
+
+### 3. Run the one-time setup script
+macOS marks everything downloaded from the internet as "quarantined" and Apple Silicon refuses programs without a signature. The script fixes both on your own Mac, using only tools that come with macOS:
+1. Press **⌘ Space**, type **Terminal**, press Return.
+2. Type `bash ` (the word *bash* and a space), then **drag the file `open-maroshell.command` from the folder into the Terminal window**, and press **Return**.
+3. It prints `signed (ad hoc)` and MaroShell opens.
+
+If you prefer to do it by hand: `xattr -cr MaroShell.app` then `codesign --force --deep --sign - MaroShell.app`.
+
+### 4. If macOS still blocks it (the security warning)
+You may see *"MaroShell" cannot be opened because Apple cannot check it for malicious software*, or *Apple could not verify "MaroShell" is free of malware*. Click **Done** (not *Move to Bin*), then:
+1. Open **System Settings → Privacy & Security**.
+2. Scroll down to the **Security** section: *"MaroShell" was blocked to protect your Mac* (this is the "downloaded from the internet" warning).
+3. Click **Open Anyway**, enter your Mac password or use Touch ID, then **Open** in the next box.
+You only do this once.
+
+### 5. Move it to Applications (optional)
+Drag `MaroShell.app` into **Applications**. Do this *after* step 3. Then open it from Launchpad or Spotlight like any app. The first time, if macOS asks, repeat step 4.
+
+### 6. Allow the Keychain (this is what protects your saved passwords)
+The first time MaroShell starts (or the first time you save a password) macOS asks: *"MaroShell wants to use your confidential information stored in "… Safe Storage" in your keychain."*
+1. Type your **Mac login password** (the one you use to unlock the Mac).
+2. Click **Always Allow**. (*Allow* asks again every time.)
+
+MaroShell stores one random key in your login Keychain and uses it to **encrypt every password and key passphrase you save**; the sessions file only holds encrypted text. If you click *Deny*, saved passwords cannot be protected, and MaroShell tells you. After you update to a new version macOS may ask once more, because it treats the new app file as a new program: enter the password and *Always Allow* again. You can also add your own extra *encryption password* in **Settings → Encryption password…** (see below).
+
+### 7. Optional extras (Homebrew)
+Install [Homebrew](https://brew.sh) if you do not have it, then:
+| For | Run in Terminal |
+|---|---|
+| **RDP** (Windows Remote Desktop) | `brew install freerdp`. MaroShell then opens the remote desktop in FreeRDP's own window. Without it the RDP tab shows this command. |
+| **X11 forwarding** (graphical programs from a server) | `brew install --cask xquartz`, then log out and in once |
+| **Mosh** sessions | `brew install mosh` |
+
+### 8. Updating and removing
+There is no automatic update on macOS (the app cannot replace itself without Apple's signature). When the update badge appears, download the new zip and repeat steps 2–6 (your sessions and settings are kept). To remove MaroShell: delete `MaroShell.app`; your data is in `~/Library/Application Support/maroshell`.
+
+### Shortcuts on the Mac
+`⌘N` new session · `⌘T` local terminal · `⌘W` close pane · `⌘D` / `⌘⇧D` split · `⌘F` find · `⌘K` clear · `⌘+` / `⌘-` font size · `⌘C` / `⌘V` copy and paste. `Ctrl+C` and every other `Ctrl` key go to the remote program.
 
 ## Build from source
 
@@ -51,7 +102,8 @@ npm install
 npm start        # run
 npm run dist        # Windows: dist\MaroShell-Setup-<version>.exe
 npm run dist:linux  # Linux: dist/MaroShell-<version>-linux-x64.AppImage and .deb
-npm run dist:mac    # macOS: dist/MaroShell-<version>-mac-arm64.dmg and -mac-x64.dmg (build on a Mac)
+npm run dist:mac    # macOS (on a Mac): dist/MaroShell-<version>-mac-arm64.dmg and -mac-x64.dmg
+python tools/build-mac-zip.py   # macOS zips from any computer (what the release uses): dist-local/mac/
 npm run smoke -- <path to the built executable>   # end-to-end check of a build
 ```
 
@@ -97,7 +149,7 @@ The bar for RDP reads the remote Windows machine over WMI/WinRM with the saved R
 
 ## Known limitations
 
-- **macOS:** the app is not notarized (that needs a paid Apple Developer account), so Gatekeeper asks you to confirm it once (see Install), and it cannot update itself. **RDP** needs FreeRDP (`brew install freerdp`) and opens in its own window; there is no embedded RDP tab, and no monitoring bar for RDP hosts (that needs Windows). **X11 forwarding** needs XQuartz. WSL does not exist on a Mac. Saved passwords are protected by the macOS Keychain. Not run on a real Mac by the developer yet: the macOS build is built and smoke-tested by CI on GitHub's Apple Silicon runner.
+- **macOS:** the app is not notarized (that needs a paid Apple Developer account), so Gatekeeper asks you to confirm it once (see Install), and it cannot update itself. **RDP** needs FreeRDP (`brew install freerdp`) and opens in its own window; there is no embedded RDP tab, and no monitoring bar for RDP hosts (that needs Windows). **X11 forwarding** needs XQuartz. WSL does not exist on a Mac. Saved passwords are protected by the macOS Keychain. Tested by hand on an Apple Silicon Mac; Intel Macs run the same code but have not been tried.
 
 - **X11 forwarding** (`ssh -X` style, a checkbox on SSH sessions) needs an X server on your computer: the desktop's own on Linux, or one you install on Windows (VcXsrv, X410, Xming). MaroShell has no X server of its own. WSL GUI apps work through WSLg.
 - **Mosh** needs `mosh` installed: inside your WSL distribution on Windows, on the machine itself on Linux.

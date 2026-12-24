@@ -1,5 +1,5 @@
 name: Build & release
-# One pipeline: push to main -> build Windows + Linux + macOS in parallel -> if package.json's version has no release yet,
+# One pipeline: push to main -> build Windows + Linux in parallel (macOS is built by macos.yml, which attaches its .dmg files to the same release) -> if package.json's version has no release yet,
 # create tag v<version> and ONE GitHub Release with every installer plus a single SHA256SUMS.txt.
 # If either platform fails to build or fails its smoke test, nothing is released. To ship: bump "version", push.
 # Docs-only pushes (README, CHANGELOG, other .md, LICENSE) do not build or release.
@@ -66,34 +66,8 @@ jobs:
             dist/MaroShell-*-linux-x64.deb
           if-no-files-found: error
 
-  macos:
-    runs-on: macos-15-intel   # Intel runner (the Apple Silicon pool is often full); it builds both the x64 and the arm64 app, nothing is compiled (node-pty and serialport ship prebuilt binaries for both)
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with: { node-version: 22, cache: npm }
-      - run: npm ci
-      - name: Unit tests (editor codec, session import, platform helpers, update download, X11, FTP)
-        run: npm test
-      - run: npm run dist:mac
-      - name: Smoke test (the unpacked Intel app - window, bridge, local terminal, Clear, RDP hand-off)
-        run: node tools/smoke.js "dist/mac/MaroShell.app/Contents/MacOS/MaroShell"
-      - name: Check both builds (right architecture, native modules unpacked, ad-hoc signed)
-        run: |
-          for d in dist/mac-arm64 dist/mac; do
-            app="$d/MaroShell.app"; echo "== $app"
-            file "$app/Contents/MacOS/MaroShell"
-            ls "$app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/" || exit 1
-            codesign --verify --deep --strict "$app" && echo "signature ok" || { echo "signature check failed"; exit 1; }
-          done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: macos
-          path: dist/MaroShell-*-mac-*.dmg
-          if-no-files-found: error
-
   release:
-    needs: [windows, linux, macos]
+    needs: [windows, linux]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -123,7 +97,7 @@ jobs:
         working-directory: dist
         run: |
           ls -la
-          sha256sum MaroShell-Setup-*.exe MaroShell-*-linux-x64.AppImage MaroShell-*-linux-x64.deb MaroShell-*-mac-*.dmg > SHA256SUMS.txt
+          sha256sum MaroShell-Setup-*.exe MaroShell-*-linux-x64.AppImage MaroShell-*-linux-x64.deb > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Sign the checksum list (the app only installs updates whose SHA256SUMS.txt carries this signature)
         id: sign
@@ -160,7 +134,5 @@ jobs:
             dist/MaroShell-Setup-${{ steps.v.outputs.version }}.exe
             dist/MaroShell-${{ steps.v.outputs.version }}-linux-x64.AppImage
             dist/MaroShell-${{ steps.v.outputs.version }}-linux-x64.deb
-            dist/MaroShell-${{ steps.v.outputs.version }}-mac-arm64.dmg
-            dist/MaroShell-${{ steps.v.outputs.version }}-mac-x64.dmg
             dist/SHA256SUMS.txt
             dist/SHA256SUMS.txt.sig

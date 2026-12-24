@@ -26,10 +26,10 @@ footer{padding:30px 20px 60px;color:#6b7488;font-size:14px;border-top:1px solid 
 <div class="hero">
   <img class="logo" src="logo.svg" alt="MaroShell logo">
   <h1>MaroShell</h1>
-  <p class="sub">One very dark, tabbed terminal for everything you connect to: SSH · SFTP · Telnet · Mosh · RDP · VNC · FTP · S3 · Serial · local shell. Windows and Linux.</p>
-  <a class="btn" id="dl" href="#">Download for Windows</a> <a class="btn" id="dlx" href="#">Download for Linux (AppImage)</a>
-  <div class="note" id="ver">Free for personal and commercial use · Windows 10/11 · Linux · 64-bit</div>
-  <div class="note"><a id="dld" href="#" style="color:#8d97ab">Debian / Ubuntu: .deb package</a></div>
+  <p class="sub">One very dark, tabbed terminal for everything you connect to: SSH · SFTP · Telnet · Mosh · RDP · VNC · FTP · S3 · Serial · local shell. Windows, Linux and macOS.</p>
+  <a class="btn" id="dl" href="#">Download for Windows</a> <a class="btn" id="dlx" href="#">Download for Linux (AppImage)</a> <a class="btn" id="dlm" href="#">Download for macOS (Apple Silicon)</a>
+  <div class="note" id="ver">Free for personal and commercial use · Windows 10/11 · Linux · macOS 13+ · 64-bit</div>
+  <div class="note"><a id="dld" href="#" style="color:#8d97ab">Debian / Ubuntu: .deb package</a> · <a id="dlmi" href="#" style="color:#8d97ab">macOS Intel</a> · <a id="dlms" href="#" style="color:#8d97ab">macOS install steps</a></div>
 </div>
 <section>
   <img class="shot" src="screenshot.png" alt="MaroShell screenshot">
@@ -46,6 +46,7 @@ footer{padding:30px 20px 60px;color:#6b7488;font-size:14px;border-top:1px solid 
   </div>
   <h2>Install</h2>
   <p><b>Linux:</b> download the AppImage, <code>chmod +x</code> it and run it, or install the <code>.deb</code> with <code>sudo apt install ./MaroShell-*.deb</code>. RDP on Linux needs <code>freerdp2-x11</code> or <code>freerdp3-x11</code>.</p>
+  <p><b>macOS (13 or newer):</b> download the <code>mac-arm64</code> zip (Apple Silicon: M1 and later) or the <code>mac-x64</code> zip (Intel), unzip it, then in Terminal run <code>bash open-maroshell.command</code> from the unzipped folder. The app is not notarized by Apple (that needs a paid developer account), so macOS shows security warnings: allow it under System Settings → Privacy &amp; Security → <b>Open Anyway</b>, and enter your Mac password when it asks to use the Keychain (that is what protects your saved passwords). <a id="dlms2" href="#">Full step-by-step guide</a>. RDP needs <code>brew install freerdp</code>.</p>
   <p><b>Windows:</b> run <code>MaroShell-Setup-x.y.z.exe</code>. It does not need admin rights. The installer is not code-signed yet, so Windows SmartScreen may warn: click <b>More info → Run anyway</b>. To verify your download, compare its SHA-256 with <code>SHA256SUMS.txt</code> on the release page.</p>
   <h2>License</h2>
   <p>Free to use, personal or commercial. You may not sell it. MIT + Commons Clause — see the <a id="lic" href="#">LICENSE</a>.</p>
@@ -58,6 +59,7 @@ if (location.hostname.endsWith('github.io') && repo) {
   const base = `https://github.com/${owner}/${repo}`;
   document.getElementById('repo').href = base; document.getElementById('lic').href = base + '/blob/main/LICENSE';
   document.getElementById('dl').href = base + '/releases'; document.getElementById('dlx').href = base + '/releases'; document.getElementById('dld').href = base + '/releases';
+  for (const i of ['dlm', 'dlmi']) document.getElementById(i).href = base + '/releases'; for (const i of ['dlms', 'dlms2']) document.getElementById(i).href = base + '/blob/main/README.md#macos-step-by-step';
   // /releases/latest ignores pre-releases, so read the newest published release of any kind
   fetch(`https://api.github.com/repos/${owner}/${repo}/releases?per_page=5`).then(r => r.ok ? r.json() : null).then(list => {
     const rel = (list || []).find(x => !x.draft && (x.assets || []).some(a => /Setup.*\.exe$/i.test(a.name))); if (!rel) return;
@@ -65,6 +67,9 @@ if (location.hostname.endsWith('github.io') && repo) {
     const ai = lin(/\.AppImage$/i), deb = lin(/\.deb$/i);
     if (ai) { document.getElementById('dlx').href = ai.browser_download_url; document.getElementById('dlx').textContent = 'Download ' + rel.tag_name + ' for Linux (AppImage)'; } else document.getElementById('dlx').style.display = 'none';
     if (deb) document.getElementById('dld').href = deb.browser_download_url; else document.getElementById('dld').style.display = 'none';
+    const macA = lin(/mac-arm64\.zip$/i), macX = lin(/mac-x64\.zip$/i);
+    if (macA) { document.getElementById('dlm').href = macA.browser_download_url; document.getElementById('dlm').textContent = 'Download ' + rel.tag_name + ' for macOS (Apple Silicon)'; } else document.getElementById('dlm').style.display = 'none';
+    if (macX) document.getElementById('dlmi').href = macX.browser_download_url; else document.getElementById('dlmi').style.display = 'none';
     const a = (rel.assets || []).find(x => /Setup.*\.exe$/i.test(x.name)); if (!a) return;
     document.getElementById('dl').href = a.browser_download_url;
     document.getElementById('dl').textContent = 'Download ' + rel.tag_name + (rel.prerelease ? ' (beta)' : '') + ' for Windows';

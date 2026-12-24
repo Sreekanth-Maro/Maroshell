@@ -16,6 +16,8 @@ npm run icon       # regenerate build/icon.ico from renderer/logo.svg
 
 Requires Node 20+ . On Linux the app runs with `npm start` and builds with `npm run dist:linux` (needs `python3`, `make`, `g++` so `node-pty` can compile; RDP needs FreeRDP installed). `npm run smoke -- <built executable>` is the end-to-end test the pipeline runs. Native modules (`node-pty`, `serialport`) ship Windows prebuilds, so no Visual Studio is needed.
 
+- macOS zips from any computer: `python tools/build-mac-zip.py` (needs `npm ci` first) -> `dist-local/mac/`.
+
 ## Layout
 
 - `main.js` — Electron main process: connections (SSH/Telnet/Local/WSL/Mosh/Serial/FTP/S3/VNC bridge), saved sessions, IPC.

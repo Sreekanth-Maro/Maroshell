@@ -296,7 +296,7 @@ const isNewer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; 
 // How this copy of MaroShell can update itself: Windows installer, Linux AppImage (swap the file), Linux .deb (install through the system's password prompt).
 function updateHow() {
   if (IS_WIN) return { kind: 'exe' };
-  if (IS_MAC) return { kind: null, why: 'On macOS, download the new version from the release page and drag it into Applications (the app is not notarized, so it cannot replace itself).' };
+  if (IS_MAC) return { kind: null, why: 'On macOS, download the new zip from the release page and repeat the install steps (the app is not notarized, so it cannot replace itself).' };
   if (!IS_LINUX) return { kind: null, why: 'Self-update is not available on this system.' };
   if (process.env.APPIMAGE) { try { fs.accessSync(path.dirname(process.env.APPIMAGE), fs.constants.W_OK); return { kind: 'appimage' }; } catch { return { kind: null, why: 'The folder holding the AppImage is not writable, so it cannot replace itself.' }; } }
   let pkg = false; try { require('child_process').execFileSync('dpkg-query', ['-S', process.execPath], { stdio: 'ignore', timeout: 5000 }); pkg = true; } catch {}

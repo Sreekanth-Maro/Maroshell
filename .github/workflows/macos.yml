@@ -1,0 +1,67 @@
+name: macOS build
+# Builds the macOS app as .dmg files (Apple Silicon and Intel) and, when a release for this version exists, attaches them to it and adds them to
+# SHA256SUMS.txt (re-signed with the release key). Run it by hand (Actions > macOS build > Run workflow) when GitHub has a macOS machine free.
+# The release itself already carries macOS zips made by tools/build-mac-zip.py.
+on:
+  workflow_dispatch:   # manual only: GitHub's macOS machines are often unavailable, and the release ships the macOS zips built by tools/build-mac-zip.py
+permissions:
+  contents: write   # to attach files to the release
+jobs:
+  macos:
+    runs-on: macos-15-intel   # builds both the x64 and the arm64 app; nothing is compiled (node-pty and serialport ship prebuilt binaries for both)
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Unit tests
+        run: npm test
+      - run: npm run dist:mac
+      - name: Smoke test (the unpacked Intel app - window, bridge, local terminal, Clear, RDP hand-off)
+        run: node tools/smoke.js "dist/mac/MaroShell.app/Contents/MacOS/MaroShell"
+      - name: Check both builds (architecture, native modules unpacked, ad-hoc signature)
+        run: |
+          for d in dist/mac-arm64 dist/mac; do
+            app="$d/MaroShell.app"; echo "== $app"
+            file "$app/Contents/MacOS/MaroShell"
+            ls "$app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/" || exit 1
+            codesign --verify --deep --strict "$app" && echo "signature ok" || { echo "signature check failed"; exit 1; }
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos
+          path: dist/MaroShell-*-mac-*.dmg
+          if-no-files-found: error
+
+  attach:
+    needs: macos
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: macos
+          path: dist
+      - name: Wait for this version's release, then attach the .dmg files and update the checksums
+        run: |
+          ver=$(node -p "require('./package.json').version"); tag="v$ver"
+          for i in $(seq 1 60); do
+            if gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx 'SHA256SUMS.txt'; then break; fi
+            echo "waiting for release $tag ($i/60)"; sleep 30
+          done
+          gh release view "$tag" >/dev/null || { echo "::warning::no release $tag (this version was not released), nothing to attach"; exit 0; }
+          cd dist; ls -la
+          gh release upload "$tag" MaroShell-*-mac-*.dmg --clobber --repo "$GITHUB_REPOSITORY"
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then echo "::warning::UPDATE_SIGNING_KEY is not set: the .dmg files are attached but not added to the signed checksum list"; exit 0; fi
+          gh release download "$tag" -p SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          grep -v -- '\.dmg$' SHA256SUMS.txt > sums.tmp || true
+          sha256sum MaroShell-*-mac-*.dmg >> sums.tmp; mv sums.tmp SHA256SUMS.txt; cat SHA256SUMS.txt
+          umask 077; printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/sign.key"
+          openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/sign.key" -in SHA256SUMS.txt | base64 -w0 > SHA256SUMS.txt.sig
+          shred -u "$RUNNER_TEMP/sign.key" 2>/dev/null || rm -f "$RUNNER_TEMP/sign.key"
+          gh release upload "$tag" SHA256SUMS.txt SHA256SUMS.txt.sig --clobber --repo "$GITHUB_REPOSITORY"
