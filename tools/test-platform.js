@@ -77,8 +77,9 @@ if (hasSh) {
   });
   if (process.platform === 'win32') console.log('SKIP it waits for the running app to quit (Git Bash cannot signal Windows process ids; runs on Linux and macOS)'); else t('it waits for the running app to quit before touching anything', () => {
     const o = mkApp('old2.app', 'v1'), nw = mkApp('work2/new/MaroShell.app', 'v2'), work = path.join(tmp, 'work2');
-    const sleeper = cp.spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 1500)'], { stdio: 'ignore' }); const t0 = Date.now(); const r = swap(sleeper.pid, o, nw, work);
-    assert.strictEqual(r.status, 0, r.stderr); assert.ok(Date.now() - t0 >= 1000, 'it waited ' + (Date.now() - t0) + ' ms'); assert.strictEqual(fs.readFileSync(path.join(o, 'version'), 'utf8'), 'v2');
+    // a stand-in for the running app that is NOT our child (a finished child stays a zombie until its parent reaps it, and this test blocks while the script runs): started in the background by a shell that exits at once
+    const spid = Number(cp.spawnSync('sh', ['-c', 'sleep 2 >/dev/null 2>&1 & echo $!'], { encoding: 'utf8' }).stdout.trim()); assert.ok(spid > 0); const t0 = Date.now(); const r = swap(spid, o, nw, work);
+    assert.strictEqual(r.status, 0, r.stderr); assert.ok(Date.now() - t0 >= 1000, 'it waited ' + (Date.now() - t0) + ' ms (the old app was still running for 2 s)'); assert.strictEqual(fs.readFileSync(path.join(o, 'version'), 'utf8'), 'v2');
   });
   t('if the new app cannot be moved in, the old one is put back and still opened', () => {
     const o = mkApp('old3.app', 'v1'), work = path.join(tmp, 'work3'); fs.mkdirSync(work, { recursive: true });
