@@ -1,6 +1,6 @@
 <p align="center"><img src="renderer/logo.svg" width="96" alt="MaroShell logo"></p>
 <h1 align="center">MaroShell</h1>
-<p align="center">A very dark, tabbed, multi-protocol terminal and file-transfer client for Windows and Linux —<br>SSH · SFTP · Telnet · Mosh · RDP · VNC · FTP/FTPS · S3 · Serial · WSL (Windows) · local shell.</p>
+<p align="center">A very dark, tabbed, multi-protocol terminal and file-transfer client for Windows, Linux and macOS —<br>SSH · SFTP · Telnet · Mosh · RDP · VNC · FTP/FTPS · S3 · Serial · WSL (Windows) · local shell.</p>
 
 ![MaroShell screenshot](docs/screenshot.png)
 
@@ -23,6 +23,10 @@
 
 ### Shortcuts
 
+**macOS:** `⌘N` new session · `⌘T` local shell · `⌘W` close pane · `⌘D` split right, `⌘⇧D` split down · `⌘F` find · `⌘K` clear · `⌘+` / `⌘-` font size · `⌘C` / `⌘V` copy / paste · `⌃Tab` next tab. `Ctrl+C` and every other `Ctrl` key always go to the remote program (⌘ is the app's key, so no Shift is needed). macOS is the only platform where the Local terminal starts a login shell (like Terminal.app), so Homebrew tools are on the PATH.
+
+**Windows and Linux:**
+
 `Ctrl+N` new session · `Ctrl+T` local shell (inside a terminal use `Ctrl+Shift+N` / `Ctrl+Shift+T` / `Ctrl+Shift+W`, plain Ctrl+N/T/W go to the remote program) · `Ctrl+Shift+D` split right · `Ctrl+Shift+E` split down · `Ctrl+W` close pane (outside a terminal) · `Ctrl+Tab` next tab · `Ctrl+Shift+F` find · `Ctrl +/-` font size
 
 ## Install
@@ -34,6 +38,7 @@ Every release on the [Releases page](https://github.com/Sreekanth-Maro/Maroshell
 | **Windows 10/11** (64-bit) | `MaroShell-Setup-<version>.exe` | Run it (no admin rights needed). The installer is **not code-signed**, so SmartScreen may warn: choose *More info → Run anyway*. Uninstalling keeps your sessions. |
 | **Linux** (any distro, 64-bit) | `MaroShell-<version>-linux-x64.AppImage` | `chmod +x MaroShell-*.AppImage && ./MaroShell-*.AppImage`. No install needed, and it can update itself in one click. |
 | **Debian / Ubuntu** | `MaroShell-<version>-linux-x64.deb` | `sudo apt install ./MaroShell-*-linux-x64.deb`. Updates itself too, asking for your password. |
+| **macOS** 12+ (Apple Silicon and Intel) | `MaroShell-<version>-mac-arm64.dmg` (M1 and later) or `MaroShell-<version>-mac-x64.dmg` (Intel) | Open the disk image and drag MaroShell into Applications. The app is **not notarized by Apple**, so the first time: right-click MaroShell → **Open** → Open, or, if macOS only offers *Done*, go to System Settings → Privacy & Security → **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/MaroShell.app` once. It does not update itself: when the update badge appears, download the new `.dmg` from the release page. |
 
 **Linux extras (all optional):** RDP works out of the box because both Linux downloads include their own FreeRDP (a system FreeRDP is used only if the bundled one is missing). `mosh` is needed for Mosh sessions, `gnome-keyring` or KWallet so saved passwords are encrypted (not needed if you use your own encryption password, but needed for "Remember it on this computer"), and your user must be in the `dialout` group for serial ports. The Linux builds need glibc 2.39 or newer (Ubuntu 24.04+, Debian 13+, Fedora 40+).
 
@@ -46,6 +51,7 @@ npm install
 npm start        # run
 npm run dist        # Windows: dist\MaroShell-Setup-<version>.exe
 npm run dist:linux  # Linux: dist/MaroShell-<version>-linux-x64.AppImage and .deb
+npm run dist:mac    # macOS: dist/MaroShell-<version>-mac-arm64.dmg and -mac-x64.dmg (build on a Mac)
 npm run smoke -- <path to the built executable>   # end-to-end check of a build
 ```
 
@@ -90,6 +96,8 @@ The bar for RDP reads the remote Windows machine over WMI/WinRM with the saved R
 - If the target is not in your domain, Windows requires it to be listed in your PC's WinRM *TrustedHosts* (run once in an administrator PowerShell: `winrm set winrm/config/client '@{TrustedHosts="<host>"}'`) or DCOM must be reachable. MaroShell never changes this setting itself; the bar tells you when it is the problem.
 
 ## Known limitations
+
+- **macOS:** the app is not notarized (that needs a paid Apple Developer account), so Gatekeeper asks you to confirm it once (see Install), and it cannot update itself. **RDP** needs FreeRDP (`brew install freerdp`) and opens in its own window; there is no embedded RDP tab, and no monitoring bar for RDP hosts (that needs Windows). **X11 forwarding** needs XQuartz. WSL does not exist on a Mac. Saved passwords are protected by the macOS Keychain. Not run on a real Mac by the developer yet: the macOS build is built and smoke-tested by CI on GitHub's Apple Silicon runner.
 
 - **X11 forwarding** (`ssh -X` style, a checkbox on SSH sessions) needs an X server on your computer: the desktop's own on Linux, or one you install on Windows (VcXsrv, X410, Xming). MaroShell has no X server of its own. WSL GUI apps work through WSLg.
 - **Mosh** needs `mosh` installed: inside your WSL distribution on Windows, on the machine itself on Linux.

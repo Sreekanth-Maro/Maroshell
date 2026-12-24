@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+**macOS.** MaroShell now runs on macOS 12+, on Apple Silicon and Intel Macs.
+
+- **Downloads:** `MaroShell-<version>-mac-arm64.dmg` (M1 and later) and `MaroShell-<version>-mac-x64.dmg` (Intel). Open the disk image and drag MaroShell into Applications. The app is ad-hoc signed but **not notarized** (that needs a paid Apple Developer account), so the first launch needs right-click → Open (or System Settings → Privacy & Security → Open Anyway, or `xattr -dr com.apple.quarantine /Applications/MaroShell.app`).
+- **Everything that is plain network code works the same:** SSH (password, key, agent, jump hosts, tunnels, auto-reconnect), SFTP with the follow-the-terminal panel, FTP/FTPS, S3, Telnet, Mosh (`brew install mosh`), VNC, Serial, X11 forwarding (needs XQuartz), MaroText, macros, session logging, themes, the encryption password, the remote-monitoring bar for SSH hosts.
+- **Mac keyboard:** `⌘N` new session, `⌘T` local terminal, `⌘W` close pane, `⌘D` / `⌘⇧D` split, `⌘F` find, `⌘K` clear, `⌘+` / `⌘-` zoom, `⌘C` / `⌘V` copy and paste. `Ctrl` keys, including `Ctrl+C`, always go to the remote program. There is a proper menu bar (Edit menu, Quit, Hide), so copy, paste and select-all work in every text box.
+- **Local terminal** starts a login shell (like Terminal.app), so Homebrew and the rest of your PATH are available; the shell chooser lists the shells in `/etc/shells`.
+- **RDP** opens in FreeRDP's own window (`brew install freerdp`); if it is missing, the tab says so and shows the command. There is no embedded RDP tab and no RDP monitoring bar (those are Windows features). **No WSL** on a Mac.
+- **Saved passwords** are protected by the macOS Keychain. The monaco editor, fonts (Menlo), and the native title bar follow the Mac.
+- **No self-update on macOS** (the app is not notarized): the update dialog sends you to the release page. Every download is listed in `SHA256SUMS.txt`, which carries the release signature.
+- The release pipeline now builds Windows, Linux and macOS and publishes all of them together; a failure on any platform stops the release.
+- XQuartz-style `DISPLAY` values (a socket path ending in `:0`) are understood by X11 forwarding.
+- Not tested on a real Mac by the developer: the macOS app is built and smoke-tested by CI on GitHub's Apple Silicon runner.
+
 ## 2.8.1
 **Fixes: a stuck "SFTP: Permission denied", a choice of local shell, and Clear next to a remote desktop.**
 

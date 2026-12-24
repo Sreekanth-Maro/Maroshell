@@ -34,4 +34,12 @@ t('updateAssetRe matches only this platform\'s release files', () => {
 t('findExe finds an executable on PATH and returns null otherwise', () => {
   assert.ok(P.findExe([process.platform === 'win32' ? 'node.exe' : 'node'], path.dirname(process.execPath))); assert.strictEqual(P.findExe(['definitely-not-a-program'], path.dirname(process.execPath)), null);
 });
+t('withBrew adds the Homebrew folders on macOS only, and keeps the rest of the environment', () => {
+  const e = { PATH: '/usr/bin:/bin', HOME: '/Users/u' };
+  assert.strictEqual(P.withBrew(e, true).PATH, '/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin'); assert.strictEqual(P.withBrew(e, true).HOME, '/Users/u');
+  assert.strictEqual(P.withBrew({}, true).PATH, '/opt/homebrew/bin:/usr/local/bin'); assert.strictEqual(P.withBrew(e, false), e);
+  assert.strictEqual(e.PATH, '/usr/bin:/bin', 'the original environment is not changed');
+});
+t('the platform flags are exclusive and match this computer', () => { assert.strictEqual([P.IS_WIN, P.IS_LINUX, P.IS_MAC].filter(Boolean).length, ['win32', 'linux', 'darwin'].includes(process.platform) ? 1 : 0); assert.strictEqual(P.IS_MAC, process.platform === 'darwin'); });
+t('FreeRDP is also looked for under its SDL names (what Homebrew installs)', () => { assert.ok(P.FREERDP_BINS.includes('sdl-freerdp3') && P.FREERDP_BINS.includes('sdl-freerdp') && P.FREERDP_BINS.includes('xfreerdp')); });
 console.log(`\n${n} passed` + (process.exitCode ? ', some FAILED' : ''));

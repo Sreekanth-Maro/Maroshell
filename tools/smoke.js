@@ -6,7 +6,7 @@ const WS = require('ws');
 
 const exe = process.argv[2]; if (!exe) { console.error('usage: node tools/smoke.js <executable> [args...]'); process.exit(2); }
 const extra = process.argv.slice(3), port = 9400 + Math.floor(Math.random() * 400);
-const want = require('../package.json').version, linux = process.platform === 'linux';
+const want = require('../package.json').version, linux = process.platform === 'linux', mac = process.platform === 'darwin', native = process.platform !== 'win32'; // native = keeps the system's own title bar
 const bundledMode = !!process.env.SMOKE_BUNDLED; // Linux: test the FreeRDP that ships inside the app instead of a stand-in
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'maro-smoke-')); fs.writeFileSync(path.join(prof, 'sessions.json'), '[]');
 const env = { ...process.env, MARO_SKIP_RDP_PROBE: '1', MARO_TRUST_NEW_HOSTS: '1' };
@@ -34,9 +34,9 @@ app.on('exit', c => { if (c) { console.log('app exited early with code', c); } }
   ok('platform reported', await ev('api.platform') === process.platform, process.platform);
   ok('version matches package.json', (await ev('api.version()')) === want, want);
   ok('toolbar present', await ev('["btnSplit","btnSettings","btnIO","btnClear","btnLog","btnMon"].every(i => !!document.getElementById(i))'));
-  ok('WSL only offered on Windows', (await ev('!!document.querySelector("#typeBar [data-t=wsl]")')) === !linux);
-  if (linux) ok('Linux uses the native title bar', await ev('!document.getElementById("titlebar") && document.body.classList.contains("linux")'));
-  if (linux) ok('update badge lives in the toolbar', await ev('document.getElementById("updPill").parentElement.id === "toolbar"'));
+  ok('WSL only offered on Windows', (await ev('!!document.querySelector("#typeBar [data-t=wsl]")')) === !native);
+  if (native) ok('Linux and macOS use the native title bar', await ev('!document.getElementById("titlebar") && document.body.classList.contains("linux")'));
+  if (native) ok('update badge lives in the toolbar', await ev('document.getElementById("updPill").parentElement.id === "toolbar"'));
 
   // local terminal = node-pty must load and spawn a shell
   await ev('document.getElementById("btnLocal").click()'); await sleep(4000);
@@ -90,6 +90,12 @@ app.on('exit', c => { if (c) { console.log('app exited early with code', c); } }
       const txt = await ev('(document.querySelector(".rdpmsg") || {}).textContent || ""');
       ok('RDP tab shows the FreeRDP explanation', /FreeRDP/.test(txt) && /install/i.test(txt), txt.slice(0, 120));
     }
+  } else if (mac) {
+    // no FreeRDP on a fresh Mac: the app must say so and show the Homebrew command (a real FreeRDP is also fine)
+    ok('RDP on macOS: starts FreeRDP, or explains that it is missing with the brew command', r.ok === true || (r.missing === true && /brew install freerdp/.test(r.hint || '')), JSON.stringify(r));
+    ok('macOS body class and shortcuts shown the Mac way', await ev('document.body.classList.contains("mac") && /⌘/.test(document.getElementById("btnNew").title)'));
+    ok('Local shell menu offers the shells in /etc/shells', (await ev('api.shells().then(l => l.map(s => s.id).join(","))')).split(',').includes('zsh') || (await ev('api.shells().then(l => l.length)')) > 0);
+    await ev('api.rdp.close("smoke-rdp")'); await sleep(500);
   } else { ok('RDP start answers', typeof r.ok === 'boolean', JSON.stringify(r)); await ev('api.rdp.close("smoke-rdp")'); await sleep(500); }
 
   ok('no uncaught errors', true);

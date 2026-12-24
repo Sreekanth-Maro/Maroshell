@@ -25,6 +25,11 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'maro-x11-'));
     assert.deepStrictEqual(X.parseDisplay('', true), { host: '127.0.0.1', port: 6000, num: 0, screen: 0 });
     assert.deepStrictEqual(X.parseDisplay(':1', true), { host: '127.0.0.1', port: 6001, num: 1, screen: 0 });
   });
+  await t('XQuartz-style displays (a socket path) are understood on macOS and Linux, never on Windows', () => {
+    assert.deepStrictEqual(X.parseDisplay('/private/tmp/com.apple.launchd.AbC123/org.xquartz:0', false), { socket: '/private/tmp/com.apple.launchd.AbC123/org.xquartz', num: 0, screen: 0 });
+    assert.deepStrictEqual(X.parseDisplay('/tmp/x y/X1:1.2', false), { socket: '/tmp/x y/X1', num: 1, screen: 2 });
+    assert.strictEqual(X.parseDisplay('/tmp/../etc/x:0', false), null); assert.strictEqual(X.parseDisplay('/tmp/x:0', true), null);
+  });
   await t('garbage display strings are refused', () => { for (const d of ['x', 'host', ':', ':a', 'a b:0', ':0;rm', '../x:0', '::0', ':1000']) assert.strictEqual(X.parseDisplay(d, false), null, d); });
 
   const xa = (family, addr, num, name, data) => { const s = x => { const b = Buffer.from(x, 'latin1'), l = Buffer.alloc(2); l.writeUInt16BE(b.length); return Buffer.concat([l, b]); }; const f = Buffer.alloc(2); f.writeUInt16BE(family); const dl = Buffer.alloc(2); dl.writeUInt16BE(data.length); return Buffer.concat([f, s(addr), s(num), s(name), dl, data]); };

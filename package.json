@@ -1,7 +1,7 @@
 {
   "name": "maroshell",
   "version": "2.8.1",
-  "description": "MaroShell - SSH, SFTP, VNC, RDP and local terminal client for Windows and Linux",
+  "description": "MaroShell - SSH, SFTP, VNC, RDP and local terminal client for Windows, Linux and macOS",
   "main": "main.js",
   "author": "MaroConnect",
   "scripts": {
@@ -12,7 +12,8 @@
     "icon": "electron tools/makeicon.js",
     "build:rdp": "node tools/build-rdphost.js",
     "smoke": "node tools/smoke.js",
-    "test": "node tools/test-editor.js && node tools/test-sessionsio.js && node tools/test-vault.js && node tools/test-themes.js && node tools/test-platform.js && node tools/test-update.js && node tools/test-x11.js && node tools/test-ftp.js"
+    "test": "node tools/test-editor.js && node tools/test-sessionsio.js && node tools/test-vault.js && node tools/test-themes.js && node tools/test-platform.js && node tools/test-update.js && node tools/test-x11.js && node tools/test-ftp.js",
+    "dist:mac": "electron-builder --mac dmg --x64 --arm64 --publish never"
   },
   "build": {
     "appId": "com.maroshell.app",
@@ -88,6 +89,25 @@
           "Keywords": "ssh;sftp;rdp;vnc;terminal;"
         }
       }
+    },
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icon-512.png",
+      "target": [
+        "dmg"
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "MaroShell-${version}-mac-${arch}.${ext}",
+      "darkModeSupport": true,
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "MaroShell connects to the SSH, RDP, VNC and FTP servers you choose, including ones on your local network."
+      }
+    },
+    "dmg": {
+      "sign": false,
+      "title": "MaroShell ${version}"
     }
   },
   "dependencies": {
@@ -124,7 +144,8 @@
     "s3",
     "wsl",
     "electron",
-    "mobaxterm-alternative"
+    "mobaxterm-alternative",
+    "macos"
   ],
   "homepage": "https://github.com/Sreekanth-Maro/Maroshell",
   "repository": {

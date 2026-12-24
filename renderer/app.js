@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const PLAT = window.api.platform, ON_WIN = PLAT === 'win32', ON_LINUX = PLAT === 'linux';
+const PLAT = window.api.platform, ON_WIN = PLAT === 'win32', ON_LINUX = PLAT === 'linux', ON_MAC = PLAT === 'darwin';
 const tabs = new Map();
 let activeId = null, fontSize = 14, multiExec = false, editing = null, dlgType = 'ssh';
 let vaultOn = false; // a master password is set (kept in step by startup / openVault / lockNow)
@@ -332,7 +332,7 @@ async function connect(cfg, splitDir, replaceLeaf) {
   if (type === 'rdp') return connectRdp(t);
   if (FILEONLY.includes(type)) return connectFiles(t);
 
-  const term = new Terminal({ fontFamily: 'Consolas, "Cascadia Mono", "DejaVu Sans Mono", "Liberation Mono", "Ubuntu Mono", monospace', fontSize, cursorBlink: true, scrollback: 10000, allowProposedApi: true, rightClickSelectsWord: false,
+  const term = new Terminal({ fontFamily: 'Menlo, Monaco, Consolas, "Cascadia Mono", "DejaVu Sans Mono", "Liberation Mono", "Ubuntu Mono", monospace', fontSize, cursorBlink: true, scrollback: 10000, allowProposedApi: true, rightClickSelectsWord: false,
     theme: { ...TERM_THEME } });
   const fit = new FitAddon.FitAddon(), search = new SearchAddon.SearchAddon();
   term.loadAddon(fit); term.loadAddon(search); term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => api.openLink(uri)));
@@ -353,6 +353,9 @@ async function connect(cfg, splitDir, replaceLeaf) {
   termEl.addEventListener('contextmenu', e => { e.preventDefault(); if (term.hasSelection()) { copySel(); term.clearSelection(); } else pasteClip(); });
   term.attachCustomKeyEventHandler(e => {
     if (e.type !== 'keydown') return true;
+    // macOS: Cmd is the app's key, so Ctrl+anything (Ctrl+C = interrupt, Ctrl+V, Ctrl+W ...) always goes to the remote program.
+    // Cmd+C / Cmd+V / Cmd+A come from the Edit menu; the rest are handled by the window-level handler below (they bubble up).
+    if (ON_MAC) { if (e.metaKey) { if (e.code === 'KeyK') clearTerm(t); return !['KeyN', 'KeyT', 'KeyW', 'KeyF', 'KeyD', 'KeyE', 'KeyK', 'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract'].includes(e.code); } return !(e.ctrlKey && e.code === 'Tab'); }
     if (e.ctrlKey && e.shiftKey && e.code === 'KeyC') { copySel(); return false; }
     if (e.ctrlKey && e.shiftKey && e.code === 'KeyK') { clearTerm(t); return false; }
     if ((e.ctrlKey && e.shiftKey && e.code === 'KeyV') || (e.shiftKey && e.code === 'Insert')) { e.preventDefault(); pasteClip(); return false; }
@@ -867,15 +870,29 @@ $('findPrev').onclick = () => tabs.get(activeId)?.search?.findPrevious($('findIn
 document.addEventListener('keydown', e => {
   if (!$('lockm').classList.contains('hidden')) return; // the password box is open: nothing behind it reacts
   const inTerm = !!(e.target.closest && e.target.closest('.xterm')); // inside a terminal, plain Ctrl+N/T/W go to the remote program
+  if (ON_MAC) { // macOS: Cmd+key, no Shift needed (Cmd never reaches the remote program): N new session, T local terminal, W close, F find, D / Shift+D split, K clear, +/- zoom
+    if (e.metaKey && !e.ctrlKey && !e.altKey) {
+      const k = e.code;
+      if (k === 'KeyN') { e.preventDefault(); openDlg(null); }
+      else if (k === 'KeyT') { e.preventDefault(); $('btnLocal').click(); }
+      else if (k === 'KeyW') { e.preventDefault(); activeId && closeTab(activeId); }
+      else if (k === 'KeyF') { e.preventDefault(); toggleFind(); }
+      else if (k === 'KeyD') { e.preventDefault(); quickSplit(e.shiftKey ? 'v' : 'h'); }
+      else if (k === 'KeyK') { e.preventDefault(); clearTerm(termTarget() || (activeId && tabs.get(activeId))); }
+      else if (e.key === '=' || e.key === '+') { e.preventDefault(); zoom(1); }
+      else if (e.key === '-') { e.preventDefault(); zoom(-1); }
+    }
+  } else {
   if (e.ctrlKey && e.code === 'KeyN' && (e.shiftKey || !inTerm)) { e.preventDefault(); openDlg(null); }
   if (e.ctrlKey && e.code === 'KeyT' && (e.shiftKey || !inTerm)) { e.preventDefault(); $('btnLocal').click(); }
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyF') { e.preventDefault(); toggleFind(); }
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); quickSplit('h'); }
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyE') { e.preventDefault(); quickSplit('v'); }
   if (e.ctrlKey && e.code === 'KeyW' && (e.shiftKey || !inTerm)) { e.preventDefault(); activeId && closeTab(activeId); }
+  }
   if (e.ctrlKey && e.code === 'Tab') { e.preventDefault(); const k = [...wsps.values()]; if (k.length) activateWs(k[(k.indexOf(activeWs) + 1) % k.length]); }
-  if (e.ctrlKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoom(1); }
-  if (e.ctrlKey && e.key === '-') { e.preventDefault(); zoom(-1); }
+  if (!ON_MAC && e.ctrlKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoom(1); }
+  if (!ON_MAC && e.ctrlKey && e.key === '-') { e.preventDefault(); zoom(-1); }
   if (e.key === 'Escape') { $('modal').classList.add('hidden'); $('macroModal').classList.add('hidden'); if (!/^(downloading|installing)$/.test(upd.state)) $('updModal').classList.add('hidden'); $('findbar').classList.add('hidden'); $('themeModal').classList.add('hidden'); if (!$('vaultModal').classList.contains('hidden')) $('vaultCancel').click(); }
 });
 window.addEventListener('resize', () => { for (const t of tabs.values()) try { t.fit?.fit(); } catch {} });
@@ -1098,9 +1115,14 @@ applySide();
 if (!ON_WIN) { // WSL only exists on Windows
   document.querySelector('#typeBar [data-t="wsl"]')?.remove();
 }
-if (ON_LINUX) { // Linux keeps the desktop's own title bar, so the update badge moves into the toolbar
-  document.body.classList.add('linux');
+if (ON_LINUX || ON_MAC) { // Linux and macOS keep the system's own title bar, so the update badge moves into the toolbar
+  document.body.classList.add('linux'); if (ON_MAC) document.body.classList.add('mac');
   const sp = document.createElement('span'); sp.style.flex = '1';
   $('toolbar').insertBefore(sp, $('btnSettings')); $('toolbar').insertBefore($('updPill'), $('btnSettings')); $('titlebar').remove();
+}
+if (ON_MAC) { // shortcuts are shown the Mac way
+  const tip = { btnNew: ['New session (', '⌘N)'], btnLocal: ['Local terminal (', '⌘T). Right-click, or use the arrow, to choose the shell'], btnSplit: ['Split the terminal: right (', '⌘D) or down (⌘⇧D)'], btnSplitCopy: ['Copy (', '⌘C)'], btnPaste: ['Paste (', '⌘V)'], btnClear: ['Clear the terminal screen and scrollback (', '⌘K)'], btnFind: ['Find (', '⌘F)'] };
+  for (const [id, [a, b]] of Object.entries(tip)) { const el = $(id); if (el) el.title = a + b; }
+  const w = $('welcome').querySelectorAll('p'); if (w[0]) w[0].innerHTML = 'Double-click a saved session · <b>⌘N</b> new session · <b>⌘T</b> local terminal · <b>⌘D</b> split'; if (w[1]) w[1].innerHTML = 'Copy: select text (auto) or ⌘C &nbsp;·&nbsp; Paste: right-click or ⌘V &nbsp;·&nbsp; Clear: ⌘K &nbsp;·&nbsp; Ctrl+C always goes to the remote program';
 }
 if (!ON_WIN) window.api.secure().then(r => { if (r && !r.ok) $('secWarn').dataset.weak = '1'; }).catch(() => {});

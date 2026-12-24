@@ -2,7 +2,7 @@
 
 Thanks for helping! Bug reports, features and pull requests are welcome.
 
-## Dev setup (Windows)
+## Dev setup (Windows; on macOS and Linux the same commands work except `build:rdp`)
 
 ```
 git clone <your fork>

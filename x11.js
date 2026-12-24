@@ -13,6 +13,9 @@ const net = require('net'), fs = require('fs'), os = require('os'), path = requi
 function parseDisplay(d, isWin) {
   d = String(d == null ? '' : d).trim();
   if (!d) d = isWin ? '127.0.0.1:0' : '';
+  // macOS (XQuartz): the display is the path of a unix socket followed by :0, e.g. /private/tmp/com.apple.launchd.AbC/org.xquartz:0
+  const u = /^(\/[A-Za-z0-9_.\-\/ ]+):(\d{1,3})(?:\.(\d{1,3}))?$/.exec(d);
+  if (u && !isWin && !u[1].includes('..')) return { socket: u[1], num: Number(u[2]), screen: u[3] ? Number(u[3]) : 0 };
   const m = /^([A-Za-z0-9_.\-]*):(\d{1,3})(?:\.(\d{1,3}))?$/.exec(d); if (!m) return null;
   const host = m[1], num = Number(m[2]), screen = m[3] ? Number(m[3]) : 0;
   if (!host || host === 'unix') return isWin ? { host: '127.0.0.1', port: 6000 + num, num, screen } : { socket: '/tmp/.X11-unix/X' + num, num, screen };

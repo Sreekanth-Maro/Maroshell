@@ -4,6 +4,9 @@ const fs = require('fs');
 
 const IS_WIN = process.platform === 'win32';
 const IS_LINUX = process.platform === 'linux';
+const IS_MAC = process.platform === 'darwin';
+// A program started from the Dock / Finder gets only a bare PATH (/usr/bin:/bin:...), without Homebrew. Add its folders when looking for tools such as mosh and FreeRDP.
+const withBrew = (env, mac = IS_MAC) => mac ? { ...env, PATH: [env.PATH, '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(':') } : env;
 
 // Environment for child processes (shells, FreeRDP, the relaunched app). Inside an AppImage the launcher points PATH / LD_LIBRARY_PATH
 // at the bundled libraries; handing those to a user's shell or to system programs can break them, so strip them.
@@ -74,4 +77,4 @@ function freerdpInstallPlan(has, aptHasV3) {
 const UPDATE_ASSET = { exe: /^MaroShell-Setup-.*\.exe$/, appimage: /^MaroShell-.*-linux-x64\.AppImage$/, deb: /^MaroShell-.*-linux-x64\.deb$/ };
 const updateAssetRe = kind => UPDATE_ASSET[kind];
 
-module.exports = { IS_WIN, IS_LINUX, cleanEnv, findExe, FREERDP_BINS, freerdpMajor, freerdpArgs, freerdpExplain, freerdpInstallPlan, updateAssetRe };
+module.exports = { IS_WIN, IS_LINUX, IS_MAC, withBrew, cleanEnv, findExe, FREERDP_BINS, freerdpMajor, freerdpArgs, freerdpExplain, freerdpInstallPlan, updateAssetRe };

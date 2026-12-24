@@ -14,7 +14,7 @@ const P = require('./platform');
 const SIO = require('./sessionsio');
 const VAULT = require('./vault');
 const X11 = require('./x11');
-const { IS_WIN, IS_LINUX } = P;
+const { IS_WIN, IS_LINUX, IS_MAC } = P;
 
 // AppImage: the chrome-sandbox helper cannot be setuid inside the image, so Chromium's sandbox is unavailable there (same as every Electron AppImage).
 if (IS_LINUX && process.env.APPIMAGE) app.commandLine.appendSwitch('no-sandbox');
@@ -67,7 +67,9 @@ function createWindow() {
     ...(IS_WIN ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#000000', symbolColor: '#9aa4b2', height: 36 } } : {}), // Linux keeps the desktop's own title bar
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
   });
-  Menu.setApplicationMenu(null);
+  // macOS needs a menu bar: without an Edit menu Cmd+C / Cmd+V / Cmd+A do nothing (in the terminal and in every text box), and there is no Cmd+Q.
+  // Cmd+W / Cmd+T / Cmd+N etc. are deliberately not in it: MaroShell handles those itself (close tab, new local terminal, new session).
+  Menu.setApplicationMenu(IS_MAC ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }] }]) : null);
   // Never let remote-controlled content (e.g. a link printed by a server) open a window that inherits the preload bridge.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', e => e.preventDefault());
@@ -122,7 +124,7 @@ const dec = async s => {
   try { if (await safeStorage.isAsyncEncryptionAvailable()) return (await safeStorage.decryptStringAsync(buf)).result; } catch {}
   try { return safeStorage.decryptString(buf); } catch { return ''; }
 };
-ipcMain.handle('secure:info', () => { let ok = false, backend = IS_WIN ? 'dpapi' : ''; try { ok = safeStorage.isEncryptionAvailable(); if (IS_LINUX && safeStorage.getSelectedStorageBackend) backend = safeStorage.getSelectedStorageBackend(); } catch {} return { ok: ok && backend !== 'basic_text', backend }; });
+ipcMain.handle('secure:info', () => { let ok = false, backend = IS_WIN ? 'dpapi' : IS_MAC ? 'keychain' : ''; try { ok = safeStorage.isEncryptionAvailable(); if (IS_LINUX && safeStorage.getSelectedStorageBackend) backend = safeStorage.getSelectedStorageBackend(); } catch {} return { ok: ok && backend !== 'basic_text', backend }; });
 const undecryptable = async s => !!s && (String(s).startsWith('enc:') || VAULT.isSealed(s)) && !(await dec(s));
 const readJson = (f, d, strict) => {
   let txt;
@@ -294,6 +296,7 @@ const isNewer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; 
 // How this copy of MaroShell can update itself: Windows installer, Linux AppImage (swap the file), Linux .deb (install through the system's password prompt).
 function updateHow() {
   if (IS_WIN) return { kind: 'exe' };
+  if (IS_MAC) return { kind: null, why: 'On macOS, download the new version from the release page and drag it into Applications (the app is not notarized, so it cannot replace itself).' };
   if (!IS_LINUX) return { kind: null, why: 'Self-update is not available on this system.' };
   if (process.env.APPIMAGE) { try { fs.accessSync(path.dirname(process.env.APPIMAGE), fs.constants.W_OK); return { kind: 'appimage' }; } catch { return { kind: null, why: 'The folder holding the AppImage is not writable, so it cannot replace itself.' }; } }
   let pkg = false; try { require('child_process').execFileSync('dpkg-query', ['-S', process.execPath], { stdio: 'ignore', timeout: 5000 }); pkg = true; } catch {}
@@ -423,6 +426,8 @@ async function verifyHost(host, port, hash) {
 }
 ipcMain.handle('hosts:forget', (_e, host, port) => { try { const kh = readJson('known_hosts.json', {}); delete kh[`${host}:${port}`]; writeJson('known_hosts.json', kh); } catch {} });
 
+// macOS: a program started from the Dock does not inherit DISPLAY; XQuartz keeps it in launchd (a socket path such as /private/tmp/com.apple.launchd.x/org.xquartz:0)
+const macDisplay = () => { try { return require('child_process').execFileSync('launchctl', ['getenv', 'DISPLAY'], { encoding: 'utf8', timeout: 3000 }).trim(); } catch { return ''; } };
 // ---------- remote monitoring (like MobaXterm's bottom bar): one small read-only command over a second SSH channel ----------
 const MON_CMD = [
   '[ -r /proc/stat ] || { echo UNSUPPORTED; exit 0; }',
@@ -675,7 +680,7 @@ function connectSsh(tabId, cfg, resolve) {
   // X11 forwarding (optional per session): the server gets a throw-away cookie; connections it opens back are joined to the X server on this computer
   let x11 = null;
   if (cfg.x11) {
-    const disp = X11.parseDisplay(cfg.x11Display || (IS_WIN ? '' : process.env.DISPLAY), IS_WIN);
+    const disp = X11.parseDisplay(cfg.x11Display || (IS_WIN ? '' : process.env.DISPLAY || (IS_MAC ? macDisplay() : '')), IS_WIN);
     if (!disp) setTimeout(() => outText(tabId, `\r\n\x1b[33m[x11 forwarding is off: the display "${String(cfg.x11Display || process.env.DISPLAY || '').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 40)}" is not valid. Use a form like :0 or 127.0.0.1:0]\x1b[0m\r\n`), 800);
     else {
       const fake = crypto.randomBytes(16);
@@ -772,7 +777,7 @@ function localShells() {
     for (const base of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]) if (base) add('gitbash', 'Git Bash', path.join(base, 'Git', 'bin', 'bash.exe'), ['--login', '-i']);
   } else {
     let list = []; try { list = fs.readFileSync('/etc/shells', 'utf8').split('\n'); } catch {}
-    for (const l of list) { const f = l.trim(); if (f.startsWith('/') && !/nologin|false/.test(f)) add(path.basename(f).replace(/[^\w.\-]/g, '_'), path.basename(f), f); }
+    for (const l of list) { const f = l.trim(); if (f.startsWith('/') && !/nologin|false/.test(f)) add(path.basename(f).replace(/[^\w.\-]/g, '_'), path.basename(f), f, IS_MAC ? ['-l'] : []); }
   }
   return out;
 }
@@ -784,7 +789,7 @@ function connectLocal(tabId, cfg, resolve) {
     if (!/^[\w.\-:]+$/.test(String(cfg.host || '')) || (cfg.username && !/^[\w.\-]+$/.test(cfg.username))) return resolve({ ok: false, error: 'Invalid host or username' });
     const m = []; if (Number(cfg.port) && Number(cfg.port) !== 22) m.push(`--ssh=ssh -p ${Number(cfg.port)}`);
     m.push((cfg.username ? cfg.username + '@' : '') + cfg.host);
-    if (IS_WIN) { shell = 'wsl.exe'; args = ['--', 'mosh', ...m]; } else { shell = P.findExe(['mosh'], P.cleanEnv().PATH); args = m; if (!shell) return resolve({ ok: false, error: 'mosh is not installed (Debian/Ubuntu: sudo apt install mosh)' }); }
+    if (IS_WIN) { shell = 'wsl.exe'; args = ['--', 'mosh', ...m]; } else { shell = P.findExe(['mosh'], P.withBrew(P.cleanEnv()).PATH); args = m; if (!shell) return resolve({ ok: false, error: 'mosh is not installed (Debian/Ubuntu: sudo apt install mosh)' }); }
   }
   if (cfg.type === 'wsl') {
     if (!IS_WIN) return resolve({ ok: false, error: 'WSL only exists on Windows. Use a Local shell on Linux.' });
@@ -793,7 +798,8 @@ function connectLocal(tabId, cfg, resolve) {
   }
   if (!shell && cfg.type === 'local' && cfg.shellId) { const s = localShells().find(x => x.id === String(cfg.shellId)); if (!s) return resolve({ ok: false, error: 'That shell is not installed on this computer.' }); shell = s.exe; args = s.args; }
   if (!shell) shell = IS_WIN ? (fs.existsSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')) ? 'powershell.exe' : 'cmd.exe')
-    : (process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : (fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh'));
+    : (process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : (IS_MAC && fs.existsSync('/bin/zsh') ? '/bin/zsh' : fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh'));
+  if (IS_MAC && cfg.type === 'local' && !args.length) args = ['-l']; // like Terminal.app: a login shell, so Homebrew and the rest of the user's PATH are set
   try {
     const p = pty.spawn(shell, args, { name: 'xterm-256color', cols: cfg.cols || 120, rows: cfg.rows || 30, cwd: os.homedir(), env: IS_WIN ? process.env : P.cleanEnv() });
     conns.set(tabId, { kind: 'local', write: b => p.write(b.toString('utf8')), resize: (c, r) => { try { p.resize(c, r); } catch {} }, close: () => { try { p.kill(); } catch {} } });
@@ -826,6 +832,7 @@ function freerdpPlan() {
 }
 // One-click install: the system's own graphical password prompt (polkit) asks for permission, then the package manager installs FreeRDP.
 ipcMain.handle('rdp:install-freerdp', () => new Promise(resolve => {
+  if (IS_MAC) return resolve({ ok: false, error: 'Install FreeRDP with Homebrew: run "brew install freerdp" in a terminal, then reconnect.' });
   if (!IS_LINUX) return resolve({ ok: false, error: 'only needed on Linux' });
   const env = P.cleanEnv(), plan = freerdpPlan(), pk = P.findExe(['pkexec'], env.PATH);
   if (!plan || !pk) return resolve({ ok: false, error: 'Automatic install is not available here. Run in a terminal: ' + (plan ? plan.shown : 'install the FreeRDP package for your distribution') });
@@ -841,7 +848,7 @@ function freerdpBin(base) {
     const dir = freerdpDir(), b = path.join(dir, 'bin', 'xfreerdp3');
     if (fs.existsSync(b)) return { bin: b, bundled: true, env: { ...base, LD_LIBRARY_PATH: path.join(dir, 'lib') + (base.LD_LIBRARY_PATH ? ':' + base.LD_LIBRARY_PATH : '') } };
   }
-  const bin = P.findExe(P.FREERDP_BINS, base.PATH); return bin ? { bin, bundled: false, env: base } : null;
+  base = P.withBrew(base); const bin = P.findExe(P.FREERDP_BINS, base.PATH); return bin ? { bin, bundled: false, env: base } : null;
 }
 // ---- Embedded FreeRDP (X11): FreeRDP is parented into our window with /parent-window, and xdotool moves, sizes and hides its window
 function xdotoolBin(base) {
@@ -882,6 +889,7 @@ setInterval(() => {
 }, 300);
 function startFreerdp(id, cfg, rect) {
   const fr = freerdpBin(P.cleanEnv()), env = fr && fr.env, bin = fr && fr.bin;
+  if (!bin && IS_MAC) return { ok: false, missing: true, canInstall: false, hint: 'brew install freerdp', error: 'RDP on macOS needs FreeRDP (the remote desktop opens in its own window), which is not installed on this computer.' };
   if (!bin) { const plan = freerdpPlan(); return { ok: false, missing: true, canInstall: !!plan && !!P.findExe(['pkexec'], P.cleanEnv().PATH), hint: plan ? plan.shown : 'install the FreeRDP package for your distribution', error: 'RDP on Linux needs FreeRDP, which is not installed on this computer.' }; }
   const user = String(cfg.username || ''), pw = String(cfg.password || '');
   if (/[\r\n\0]/.test(user + pw)) return { ok: false, error: 'The user name or password contains a character RDP cannot use' };
