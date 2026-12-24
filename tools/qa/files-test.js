@@ -153,10 +153,56 @@ async function s3Tests() {
   S.ok('S3: deleting a whole bucket is refused', !!(await rejects(() => F.del('/' + B, true))));
   await FB1.del('/', true).catch(() => {}); for (const o of (await c.send(new S3.ListObjectsV2Command({ Bucket: B }))).Contents || []) await c.send(new S3.DeleteObjectCommand({ Bucket: B, Key: o.Key })); await c.send(new S3.DeleteBucketCommand({ Bucket: B })).catch(() => {});
 }
+
+// ---- transfers: progress totals, cancel, and no half-written files (SFTP, FTP, S3)
+async function transferTests() {
+  S.section('Transfers: progress, cancel and clean-up');
+  const mk = (dir, name, mb) => { fs.mkdirSync(dir, { recursive: true }); const f = path.join(dir, name); fs.writeFileSync(f, crypto.randomBytes(mb * 1048576)); return f; };
+  const rec = () => { const r = { total: 0, done: 0, files: [], ac: new AbortController() }; r.ctl = { signal: r.ac.signal, total: n => { r.total += n; }, add: n => { r.done += n; if (r.onAdd) r.onAdd(r); }, file: f => { if (!r.files.includes(f)) r.files.push(f); } }; return r; };
+  const left = d => { const out = []; const walk = x => { for (const e of fs.readdirSync(x, { withFileTypes: true })) { const f = path.join(x, e.name); if (e.isDirectory()) walk(f); else if (f.endsWith('.maro-part')) out.push(f); } }; walk(d); return out; };
+  const src = T('xfer-src'); const a = mk(src, 'a.bin', 6), b = mk(path.join(src, 'tree', 'deep'), 'b.bin', 3); fs.writeFileSync(path.join(src, 'tree', 'small.txt'), 'hello'); const big = mk(src, 'big.bin', 60);
+  const totalOf = (...f) => f.reduce((n, x) => n + fs.statSync(x).size, 0);
+
+  for (const kind of ['sftp', 'ftp', 's3']) {
+    let F, closeIt = async () => {}, remote;
+    if (kind === 'sftp') { const o = await sftpSession(); F = o.files; closeIt = async () => o.c.end(); remote = '/home/tester/qa-xfer'; await sh('rm -rf ~/qa-xfer && mkdir -p ~/qa-xfer'); }
+    else if (kind === 'ftp') { let c = await SV.ftpClient(); F = FB.ftpFiles(c, { reopen: async () => { c = await SV.ftpClient(); return c; } }); closeIt = async () => c.close(); remote = '/xferqa'; await F.del(remote, true).catch(() => {}); await F.mkdir(remote); }
+    else { const { S: S3, c } = SV.s3Client(); const B = 'qa-xfer-' + process.pid; await c.send(new S3.CreateBucketCommand({ Bucket: B })); F = FB.s3Files(c, B); closeIt = async () => { try { for (const o of (await c.send(new S3.ListObjectsV2Command({ Bucket: B }))).Contents || []) await c.send(new S3.DeleteObjectCommand({ Bucket: B, Key: o.Key })); await c.send(new S3.DeleteBucketCommand({ Bucket: B })); } catch {} }; remote = '/'; }
+    const N = kind.toUpperCase();
+    const rdir = n => remote === '/' ? '/' + n : remote + '/' + n;
+
+    // upload: totals known up front, progress adds up exactly, files named
+    let r = rec(); await F.upload(remote === '/' ? '/' : remote, [a, path.join(src, 'tree')], r.ctl);
+    S.ok(`${N}: upload reports the total before copying and the progress adds up to it`, r.total === totalOf(a, b) + 5 && r.done === r.total, `total ${r.total} done ${r.done}`);
+    S.ok(`${N}: upload names what it is copying`, (kind === 'ftp' ? ['a.bin', 'tree'] : ['a.bin', 'b.bin', 'small.txt']).every(x => r.files.includes(x)), r.files.join(',')); // FTP sends a folder as one operation
+    // download back: byte-identical, totals right
+    const back = T('xfer-back-' + kind); fs.mkdirSync(back); r = rec();
+    await F.download([{ name: 'a.bin', path: rdir('a.bin'), dir: false }, { name: 'tree', path: rdir('tree'), dir: true }], back, r.ctl);
+    S.ok(`${N}: download reports the total and the progress adds up to it`, r.total === totalOf(a, b) + 5 && r.done === r.total, `total ${r.total} done ${r.done}`);
+    S.ok(`${N}: downloaded files are identical`, md5(fs.readFileSync(path.join(back, 'a.bin'))) === md5(fs.readFileSync(a)) && md5(fs.readFileSync(path.join(back, 'tree', 'deep', 'b.bin'))) === md5(fs.readFileSync(b)) && left(back).length === 0);
+    // cancel an upload half way
+    r = rec(); r.onAdd = x => { if (x.done > x.total * 0.2) x.ac.abort(); }; const t0 = Date.now();
+    const ue = await rejects(() => F.upload(remote === '/' ? '/' : remote, [big], r.ctl));
+    S.ok(`${N}: cancelling an upload stops it (error code CANCELLED, well before the end)`, ue && ue.code === 'CANCELLED' && r.done < r.total, ue && ue.message + ' done=' + r.done + '/' + r.total);
+    await new Promise(res => setTimeout(res, 800));
+    S.ok(`${N}: a cancelled upload leaves no partly written file on the server`, !names(await F.list(remote === '/' ? '/' : remote)).includes('big.bin'), names(await F.list(remote === '/' ? '/' : remote)).join(','));
+    // the connection is still usable afterwards
+    S.ok(`${N}: the connection still works after a cancel`, (await F.list(remote === '/' ? '/' : remote)).items.length > 0);
+    // cancel a download half way: no side file, an existing local file is untouched
+    await F.upload(remote === '/' ? '/' : remote, [big], rec().ctl);
+    const dl = T('xfer-cancel-' + kind); fs.mkdirSync(dl); fs.writeFileSync(path.join(dl, 'big.bin'), 'KEEP ME'); r = rec(); r.onAdd = x => { if (x.done > x.total * 0.2) x.ac.abort(); };
+    const de = await rejects(() => F.download([{ name: 'big.bin', path: rdir('big.bin'), dir: false }], dl, r.ctl));
+    S.ok(`${N}: cancelling a download stops it`, de && de.code === 'CANCELLED' && r.done < r.total, de && de.message + ' done=' + r.done + '/' + r.total);
+    S.ok(`${N}: a cancelled download leaves no side file and keeps the existing local file`, left(dl).length === 0 && fs.readFileSync(path.join(dl, 'big.bin'), 'utf8') === 'KEEP ME', left(dl).join(','));
+    r = rec(); r.ac.abort(); const pe = await rejects(() => F.download([{ name: 'a.bin', path: rdir('a.bin'), dir: false }], dl, r.ctl));
+    S.ok(`${N}: a transfer cancelled before it starts never starts`, pe && pe.code === 'CANCELLED' && r.done === 0, pe && pe.message);
+    await closeIt();
+  }
+}
 const J = JSON.stringify;
 
 (async () => {
-  for (const [n, f] of [['sftp', sftpTests], ['ftp', ftpTests], ['s3', s3Tests]]) { if ((process.env.QA_ONLY || '') && !process.env.QA_ONLY.split(',').includes(n)) continue; await S.test(n, f); }
+  for (const [n, f] of [['sftp', sftpTests], ['ftp', ftpTests], ['s3', s3Tests], ['xfer', transferTests]]) { if ((process.env.QA_ONLY || '') && !process.env.QA_ONLY.split(',').includes(n)) continue; await S.test(n, f); }
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
   const ok = S.summary(); process.exit(ok ? 0 : 1);
 })();

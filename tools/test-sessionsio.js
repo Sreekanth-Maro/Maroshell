@@ -15,7 +15,7 @@ t('a jump to something not in the file is removed (no dangling id)', () => asser
 t('a session cannot jump through itself', () => assert.strictEqual(imp([{ id: 'S', host: 's', jump: 'S' }])[0].jump, undefined));
 t('startup commands and tunnels are counted as risky', () => assert.strictEqual(IO.riskyCount([{ startup: 'rm x' }, { tunnels: [{ lport: 1 }] }, { startup: '   ' }, { tunnels: [] }, { host: 'h' }, null]), 2));
 t('keepRisky=false removes startup and tunnels', () => { const r = imp([{ host: 'h', startup: 'curl x | sh', tunnels: [{ lport: 1, rhost: 'a', rport: 2 }] }], { keepRisky: false })[0]; assert.strictEqual(r.startup, undefined); assert.strictEqual(r.tunnels, undefined); });
-t('tunnels are cleaned to numbers and strings', () => { const r = imp([{ host: 'h', tunnels: [{ lport: '8080', rhost: 'db', rport: '5432' }, 'junk', null] }])[0]; assert.deepStrictEqual(r.tunnels, [{ lport: 8080, rhost: 'db', rport: 5432 }]); });
+t('tunnels are cleaned to numbers and strings', () => { const r = imp([{ host: 'h', tunnels: [{ lport: '8080', rhost: 'db', rport: '5432' }, 'junk', null] }])[0]; assert.deepStrictEqual(r.tunnels, [{ type: 'L', lport: 8080, rhost: 'db', rport: 5432 }]); });
 t('tunnels that are not a list are dropped', () => assert.strictEqual(imp([{ host: 'h', tunnels: 'x' }])[0].tunnels, undefined));
 t('an empty file imports nothing', () => assert.deepStrictEqual(imp([]), []));
 t('X11 forwarding counts as risky and is only imported when the user agrees', () => {
@@ -28,5 +28,15 @@ t('X11 forwarding counts as risky and is only imported when the user agrees', ()
 t('shellId is kept only as a short name, never a path or program', () => {
   assert.strictEqual(imp([{ type: 'local', shellId: 'cmd' }])[0].shellId, 'cmd');
   for (const bad of ['C:\\Windows\\System32\\calc.exe', '/bin/sh', '../x', 'a b', 'x'.repeat(30), '']) assert.strictEqual(imp([{ type: 'local', shellId: bad }])[0].shellId, undefined, bad);
+});
+t('remote and SOCKS forwards are kept (cleaned), unusable ones dropped', () => {
+  const r = imp([{ host: 'h', tunnels: [{ type: 'R', bport: '9000', lhost: 'localhost', lport: 3000 }, { type: 'D', lport: '1080', evil: 1 }, { type: 'R', bport: 1 }, { type: 'D', lport: 0 }, { lport: 1, rhost: 'a b', rport: 2 }] }])[0];
+  assert.deepStrictEqual(r.tunnels, [{ type: 'R', bport: 9000, lhost: 'localhost', lport: 3000 }, { type: 'D', lport: 1080 }]);
+});
+t('agent forwarding is risky: counted, only a real true is kept, removed when the user declines', () => {
+  const f = [{ host: 'a', agentForward: true }, { host: 'b', agentForward: 'yes' }, { host: 'c', agentForward: false }];
+  assert.strictEqual(IO.riskyCount(f), 1);
+  const keep = imp(f), drop = imp(f, { keepRisky: false });
+  assert.strictEqual(keep[0].agentForward, true); assert.strictEqual(keep[1].agentForward, undefined); assert.strictEqual(keep[2].agentForward, undefined); assert.strictEqual(drop[0].agentForward, undefined);
 });
 console.log(`\n${n} passed` + (process.exitCode ? ', some FAILED' : ''));

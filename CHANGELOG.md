@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.10.0
+**File transfers with progress, queue and cancel; remote and SOCKS5 port forwards; SSH agent forwarding; import from OpenSSH / PuTTY / MobaXterm; a built-in SSH key generator.**
+
+- **Transfers bar.** Uploads and downloads (SFTP, FTP, S3) now run in the background instead of freezing the file panel. Each shows a progress bar with size, speed and time left; transfers on one connection queue up and run one after the other; **Cancel** stops one (a half-copied file is removed; an existing local file is never replaced until a download is complete). A failed transfer stays in the bar with the reason; closing the tab cancels its transfers; the panel refreshes itself when an upload finishes. New right-click item: *Download to the Downloads folder*. SFTP uses MaroShell's own pipelined copier (32 requests in flight, like ssh2's, but it can report progress and be stopped); FTP reconnects by itself after a cancel, and a cancelled single-file FTP upload removes the partial file.
+- **Remote and SOCKS5 port forwards.** In the session's *Port forwarding* box: `R 9000:localhost:3000` (the server listens, connections come back to your computer, like `ssh -R`) and `D 1080` (a SOCKS5 proxy on `localhost:1080` through the server, like `ssh -D`), next to the existing `8080:host:80`. Listeners are loopback-only. A wrong line is explained in the dialog.
+- **SSH agent forwarding** (*Forward my SSH agent*, like `ssh -A`), off by default; says so in the terminal when no agent is running.
+- **Import from your OpenSSH config, PuTTY and MobaXterm** (Import / Export menu): hosts, users, ports, keys, `ProxyJump` chains (become jump hosts), forwards, `Include` and `Host *` defaults, folders; importing again does not duplicate; things that cannot be carried over are named. Imports containing forwards, agent or X11 forwarding ask first.
+- **Generate an SSH key** (Settings, or *Generate…* next to the key file): Ed25519 / RSA 4096 / ECDSA, optional passphrase, owner-only file, fingerprint, *Copy public key* and **Install on the open server** (like `ssh-copy-id`).
+- Tests: `tools/test-forwards.js` (15), `tools/test-importers.js` (13), more in `test-sessionsio.js`; `tools/qa/files-test.js` has 30 new transfer checks for SFTP, FTP and S3 (progress totals, cancel, no leftovers); `tools/qa/ux-test.js` runs the new features in the real app against real SSH, FTP and S3 servers.
+
 ## 2.9.1
 **RDP is built into the Apple Silicon (M-series) Mac download, and two Local-terminal / file-panel tweaks.**
 

@@ -8,12 +8,12 @@
 
 | | |
 |---|---|
-| **Sessions** | Saved sessions in folders, quick-connect filter, duplicate / import / export, **passwords and key passphrases saved encrypted**, with an optional **encryption password of your own** (see below), live online/offline dot on every session |
-| **SSH** | Password, private key (+ passphrase) or OpenSSH agent login · **jump hosts / bastions (chainable)** · **auto-reconnect** · keep-alive · startup command · local port forwarding · host-key verification (trust on first use, changed keys refused) |
+| **Sessions** | Saved sessions in folders, quick-connect filter, duplicate / import / export, **import from your OpenSSH config, PuTTY and MobaXterm**, **passwords and key passphrases saved encrypted**, with an optional **encryption password of your own** (see below), live online/offline dot on every session |
+| **SSH** | Password, private key (+ passphrase) or OpenSSH agent login · **jump hosts / bastions (chainable)** · **auto-reconnect** · keep-alive · startup command · **local, remote and SOCKS5 port forwards** · **SSH agent forwarding** · **built-in SSH key generator** (with one-click install on a server) · X11 forwarding · host-key verification (you confirm a new server's fingerprint, changed keys refused) |
 | **Terminal** | Built-in **colour highlighting** of output (IPs, MACs, dates, errors, warnings, OK/UP…) with the MaroShell dark palette, always on; leaves text the server already coloured and full-screen programs alone |
 | **Records** | **Session logging** to timestamped text files (`Documents\MaroShell Logs`), per session or on demand |
 | **Remote monitoring** | Live stats on **one line in the bottom status bar** (no row of their own, so the session keeps the whole screen) for the active SSH or RDP tab: host name, CPU % + graph, RAM, network up/down, uptime, user, disk usage per mount (Linux and Windows servers, read-only, nothing installed on the server; Windows shows every drive C:, D:, E: ...). Also for **RDP** (via WMI/WinRM with the saved RDP account). Toggle with the **Monitor** button |
-| **SFTP** | Side panel in every SSH tab: **follows the terminal's current folder** (checkbox, Linux servers), browse, upload/download files and folders, drag-and-drop from Explorer, rename, delete, new folder |
+| **SFTP** | Side panel in every SSH tab: **follows the terminal's current folder** (checkbox, Linux servers), browse, upload/download files and folders, drag-and-drop from Explorer, rename, delete, new folder · transfers run **in the background with a progress bar, speed, time left, a queue and a Cancel button** (SFTP, FTP and S3) |
 | **MaroText editor** | Built-in editor (Monaco, the VS Code engine). **Double-click a file** in the SFTP / FTP / S3 browser and it opens in the MaroText window (like MobaTextEditor: one window, a tab per file); edit it and **Ctrl+S saves it straight back to the server** (permissions and owner stay as they were; a change made by someone else in the meantime is detected before overwriting). Also opens files from this computer (`Open`, or drag a file onto the editor). File tabs, syntax highlighting for 80+ languages, find and replace, go to line, multi-cursor, minimap, word wrap, encodings (UTF-8, UTF-16, Windows-1252, Latin-1) and line endings (LF / CRLF) shown and switchable in the status bar, Save As (this computer or any connected server), unsaved-changes protection, dark and light theme |
 | **Other protocols** | Telnet · Mosh (through WSL) · **RDP in a tab** (Microsoft's own RDP engine, so NLA, clipboard, audio and dynamic resolution work) · VNC (built-in, with clipboard) · FTP / explicit FTPS · Amazon S3 and S3-compatible (MinIO, Wasabi, R2…) · Serial (COM) · WSL · local PowerShell |
 | **Workspace** | Tabs, **split panes** (mix any session types, draggable dividers), **MultiExec** (type once, send to all), **macros** (record / edit / replay with `{{sleep:ms}}`), find in scrollback, font zoom |
@@ -114,6 +114,20 @@ Node 20+. Windows builds need Windows (the RDP helper is C#); Linux builds need 
 ## Where your data lives
 
 `%APPDATA%\maroshell\` on Windows, `~/.config/maroshell/` on Linux — `sessions.json` (secrets encrypted with Windows' per-user protection or the desktop keyring on Linux, or with your encryption password when you set one), `vault.json` (only when you set an encryption password: a random salt and an encrypted check value, never the password or the key), `known_hosts.json`. Details and caveats in [SECURITY.md](SECURITY.md).
+
+## Transfers
+
+Uploads and downloads in the file panel (SFTP, FTP, S3) do not block the window. They appear in the **Transfers bar** above the status bar: a progress bar with size, speed and time left for each, a queue (one transfer at a time per connection; the next starts when the one before it ends) and a **Cancel** button (a half-copied file is removed; a download never replaces an existing file until it is complete). Closing the tab cancels its transfers. *Download to the Downloads folder* (right-click) skips the folder question. A failure stays in the bar with the reason until you dismiss it.
+
+## Port forwards, agent forwarding and keys
+
+- **Port forwards** (session dialog, one per line): `8080:db.internal:5432` opens a local port that reaches that host through the server; `R 9000:localhost:3000` makes the **server** listen on 9000 and sends connections back to your localhost:3000 (like `ssh -R`); `D 1080` starts a **SOCKS5 proxy** on localhost:1080 whose connections leave through the server (like `ssh -D`; point a browser or `curl --socks5-hostname` at it). Listeners are on the loopback only.
+- **Forward my SSH agent** (tick in the session dialog, like `ssh -A`): the server can use the keys in your agent (Windows: the *OpenSSH Authentication Agent* service; macOS and Linux: `ssh-agent`) to hop on to other servers without copying keys. Anyone who is administrator on that server can use your agent while you are connected, so turn it on only for servers you trust.
+- **Generate an SSH key** (Settings, or the *Generate…* button next to the key file of a session): Ed25519 (recommended), RSA 4096 or ECDSA, an optional passphrase, saved with owner-only permissions; then *Copy public key* or **Install on the open server** (adds it to `~/.ssh/authorized_keys`, like `ssh-copy-id`).
+
+## Importing sessions from other programs
+
+**Import / Export → Import from…** reads your **OpenSSH config** (`~/.ssh/config`: hosts, ports, users, `IdentityFile`, `ProxyJump` chains, `LocalForward` / `RemoteForward` / `DynamicForward`, `ForwardAgent`, `Include` files, `Host *` defaults), **PuTTY** (the registry on Windows, `~/.putty/sessions` elsewhere: SSH, Telnet and serial sessions with their forwards) and **MobaXterm** (`MobaXterm.ini` or an exported `.mxtsessions` file: SSH, SFTP, Telnet, RDP, VNC and FTP sessions, in their folders). Importing the same file again adds nothing new. Passwords are not imported (none of these programs keeps them in a form that can be read): open a session and type it once. A list that contains forwards, agent forwarding or X11 forwarding asks first, because a forwarded agent or screen can be used by the server. Things that cannot be carried over (for example `ProxyCommand`) are named in the status bar.
 
 ## Encryption password for saved passwords
 

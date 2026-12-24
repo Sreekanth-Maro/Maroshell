@@ -162,18 +162,19 @@ function openDlgNow(s) {
   $('f_name').value = s?.name || ''; $('f_folder').value = s?.folder || ''; $('f_host').value = s?.host || '';
   $('f_user').value = s?.username || ''; $('f_auth').value = s?.authType || 'password';
   $('f_pass').value = s?.password || ''; $('f_key').value = s?.keyPath || ''; $('f_phrase').value = s?.passphrase || ''; $('f_cmd').value = s?.startup || '';
-  $('f_tun').value = (s?.tunnels || []).map(t => `${t.lport}:${t.rhost}:${t.rport}`).join('\n');
+  $('f_tun').value = (s?.tunnels || []).map(MaroForwards.format).join('\n'); $('f_agentfwd').checked = !!s?.agentForward;
   $('f_shell').dataset.want = s?.shellId || ''; $('f_shell').value = s?.shellId || ''; $('f_log').checked = !!s?.log; $('f_x11').checked = !!s?.x11; $('f_x11d').value = s?.x11Display || ''; $('g_x11d').classList.toggle('hidden', !s?.x11); fillJump(); $('f_jump').value = s?.jump || ''; $('f_autorc').checked = s?.autoReconnect !== false; $('f_distro').value = s?.distro || ''; $('f_bucket').value = s?.bucket || ''; $('f_region').value = s?.region || ''; $('f_endpoint').value = s?.endpoint || ''; $('f_ftps').value = s?.ftps ? '1' : '';
   dlgType = s?.type || 'ssh'; $('f_port').value = s?.port || DEFPORT[dlgType] || 22; refreshDlg(); if (dlgType === 'serial') setType('serial');
   $('dlgErr').classList.add('hidden'); $('modal').classList.remove('hidden'); $('f_host').focus();
 }
 function readDlg() {
-  const tunnels = [], tunnelErr = ((lines) => { for (const [n, l] of lines.entries()) { const m = /^(\d+):(.+):(\d+)$/.exec(l); if (!m) return `Port forward line ${n + 1} ("${l.slice(0, 30)}") must look like localPort:host:remotePort.`; const a = Number(m[1]), b = Number(m[3]); if (!(a >= 1 && a <= 65535 && b >= 1 && b <= 65535)) return `Port forward line ${n + 1}: ports must be between 1 and 65535.`; tunnels.push({ lport: a, rhost: m[2].trim(), rport: b }); } return ''; })($('f_tun').value.split('\n').map(l => l.trim()).filter(Boolean));
+  const tunnels = [], tunnelErr = ((lines) => { for (const [n, l] of lines.entries()) { const r = MaroForwards.parse(l); if (r.error) return `Port forward line ${n + 1} ("${l.slice(0, 30)}"): ${r.error}.`; tunnels.push(r.t); } return ''; })($('f_tun').value.split('\n').map(l => l.trim()).filter(Boolean));
   const host = $('f_host').value.trim();
   return { id: editing?.id, type: dlgType, folder: $('f_folder').value.trim(), name: $('f_name').value.trim() || (dlgType === 'local' ? 'Local shell' : dlgType === 's3' ? 'S3 ' + ($('f_bucket').value.trim() || 'buckets') : dlgType === 'wsl' ? 'WSL ' + ($('f_distro').value.trim() || 'default') : host), distro: $('f_distro').value.trim(), bucket: $('f_bucket').value.trim(), region: $('f_region').value.trim(), endpoint: $('f_endpoint').value.trim(), ftps: !!$('f_ftps').value,
     host, port: $('f_port').value.trim() === '' ? (DEFPORT[dlgType] || 22) : Number($('f_port').value), username: $('f_user').value.trim(), authType: $('f_auth').value,
     shellId: dlgType === 'local' ? ($('f_shell').value || undefined) : undefined,
     log: dlgType === 'ssh' && $('f_log').checked ? true : undefined,
+    agentForward: dlgType === 'ssh' && $('f_agentfwd').checked ? true : undefined,
     x11: dlgType === 'ssh' && $('f_x11').checked ? true : undefined, x11Display: dlgType === 'ssh' && $('f_x11').checked ? ($('f_x11d').value.trim() || undefined) : undefined,
     jump: dlgType === 'ssh' ? ($('f_jump').value || undefined) : undefined, autoReconnect: dlgType === 'ssh' ? $('f_autorc').checked : undefined,
     password: $('f_pass').value, keyPath: $('f_key').value, passphrase: $('f_phrase').value, startup: $('f_cmd').value, tunnels, tunnelErr };
@@ -190,6 +191,37 @@ $('typeBar').onclick = e => { if (e.target.dataset.t) setType(e.target.dataset.t
 $('f_auth').onchange = refreshDlg;
 $('f_x11').onchange = () => $('g_x11d').classList.toggle('hidden', !$('f_x11').checked);
 $('f_browse').onclick = async () => { const p = await api.pickKey(); if (p) $('f_key').value = p; };
+$('f_keygen').onclick = () => openKeyGen(path => { $('f_key').value = path; $('f_auth').value = 'key'; refreshDlg(); });
+
+// ---------- generate an SSH key ----------
+let keyDone = null, keyPub = '';
+function openKeyGen(onSaved) {
+  keyDone = onSaved || null; keyPub = ''; for (const i of ['k_pass', 'k_pass2', 'k_pub']) $(i).value = '';
+  $('k_comment').value = $('k_comment').value || ''; for (const i of ['k_out', 'k_err', 'k_copy', 'k_install']) $(i).classList.add('hidden'); $('k_gen').disabled = false;
+  $('keyModal').classList.remove('hidden'); $('k_comment').focus();
+}
+const keyErr = m => { $('k_err').textContent = m; $('k_err').classList.toggle('hidden', !m); };
+$('k_gen').onclick = async () => {
+  keyErr('');
+  if ($('k_pass').value !== $('k_pass2').value) return keyErr('The two passphrases are not the same.');
+  if ($('k_pass').value && $('k_pass').value.length < 5) return keyErr('A passphrase needs at least 5 characters (or leave it empty).');
+  $('k_gen').disabled = true; $('k_gen').textContent = 'Generating…';
+  const r = await api.keys.generate({ type: $('k_type').value, comment: $('k_comment').value, passphrase: $('k_pass').value });
+  $('k_gen').disabled = false; $('k_gen').textContent = 'Generate and save…';
+  if (r.canceled) return; if (!r.ok) return keyErr(r.error || 'Could not make the key.');
+  keyPub = r.publicKey; $('k_pub').value = r.publicKey; $('k_fp').textContent = 'Fingerprint ' + r.fingerprint + (r.encrypted ? ' · the key file is protected by your passphrase' : ' · the key file has no passphrase: anyone who gets the file can use it');
+  $('k_saved').textContent = `Saved: ${r.path}  (and ${r.pubPath})`; $('k_out').classList.remove('hidden'); $('k_copy').classList.remove('hidden');
+  const t = activeId && tabs.get(activeId); const ssh = t && t.live && (t.cfg.type || 'ssh') === 'ssh' && t.sftpEl;
+  $('k_install').classList.toggle('hidden', !ssh); if (ssh) $('k_install').textContent = `Install on “${t.cfg.name || t.cfg.host}”`;
+  $('k_pass').value = $('k_pass2').value = ''; if (keyDone) { keyDone(r.path); }
+};
+$('k_copy').onclick = () => { api.clip.write(keyPub); setStatus('Public key copied'); $('k_copy').textContent = 'Copied'; setTimeout(() => { $('k_copy').textContent = 'Copy public key'; }, 1500); };
+$('k_install').onclick = async () => {
+  const t = activeId && tabs.get(activeId); if (!t) return keyErr('Select the SSH tab first.'); keyErr(''); $('k_install').disabled = true;
+  const r = await api.keys.install(t.id, keyPub); $('k_install').disabled = false;
+  if (r.ok) { setStatus(`Public key installed on ${t.cfg.name || t.cfg.host}: you can now sign in with the key`); $('k_install').textContent = 'Installed ✓'; } else keyErr(r.error || 'Could not install the key.');
+};
+$('k_close').onclick = () => $('keyModal').classList.add('hidden');
 $('dlgCancel').onclick = () => $('modal').classList.add('hidden');
 async function saveDlg() {
   const s = readDlg(); if (!valid(s)) return null;
@@ -435,7 +467,7 @@ function syncRdp(force) {
 setInterval(() => syncRdp(false), 250);
 window.addEventListener('resize', () => syncRdp(false));
 // native RDP windows always paint above HTML, so hide them while any menu / dialog is open
-const overlayEls = ['modal', 'askm', 'macroModal', 'updModal', 'ctx', 'findbar'].map(i => $(i));
+const overlayEls = ['modal', 'askm', 'macroModal', 'updModal', 'keyModal', 'ctx', 'findbar'].map(i => $(i));
 new MutationObserver(() => { const on = overlayEls.some(e => !e.classList.contains('hidden')); if (on !== overlayOn) { overlayOn = on; syncRdp(true); } })
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
 
@@ -790,6 +822,7 @@ function sftpOk(t) {
 function report(r, verb, t) {
   if (!r.ok) return sftpFail(t, 'SFTP error: ' + r.error);
   if (r.data && r.data.canceled) return;
+  if (r.data && r.data.queued) return setStatus(`Transfer started (${r.data.queued} item(s)): progress is in the Transfers bar below`); // the copy runs in the background; the panel refreshes when it is done
   setStatus(`${verb} ${r.data?.count ?? ''} item(s)`.trim()); if (t) sftpGo(t, t.cwd);
 }
 // auto = the quiet background refresh: it never shows errors, never starts a new navigation, redraws only when the folder really changed,
@@ -827,7 +860,8 @@ async function sftpGo(t, dir, auto, follow) {
     row.ondblclick = async () => { if (it.dir) return sftpGo(t, rec.path); if (!TextCodec.looksBinaryName(it.name)) return editFile(t, rec, it.size); report(await api.sftp.download(t.id, [rec]), 'Downloaded'); }; // images, archives and the like download instead
     row.oncontextmenu = e => { e.preventDefault(); if (!row.classList.contains('sel')) row.click();
       menu(e, [...(t.sel.some(x => !x.dir) ? [['Edit in MaroText', () => { for (const s of t.sel.filter(x => !x.dir).slice(0, 10)) editFile(t, s, s === rec ? it.size : 0); }]] : []),
-        ['Download', async () => report(await api.sftp.download(t.id, t.sel), 'Downloaded')],
+        ['Download…', async () => report(await api.sftp.download(t.id, t.sel), 'Downloaded')],
+        ['Download to the Downloads folder', async () => report(await api.sftp.download(t.id, t.sel, true), 'Downloaded')],
         ['Rename', async () => { const n = await ask('New name:', rec.name); if (n) report(await api.sftp.rename(t.id, rec.path, join(t.cwd, n)), 'Renamed', t); }],
         ['Delete', async () => { if (confirm('Delete ' + rec.name + '?')) report(await api.sftp.del(t.id, rec.path, rec.dir), 'Deleted', t); }],
         ['Copy path', () => api.clip.write(rec.path)]]); };
@@ -846,6 +880,50 @@ setInterval(() => {
     t.autoBusy = true; sftpGo(t, t.cwd, true).catch(() => {}).finally(() => { t.autoBusy = false; });
   }
 }, 2000);
+
+// ---------- transfers bar: queue, progress, speed, cancel ----------
+const xRows = new Map(); // transfer id -> { row, bar, txt, btn, name, hideTimer }
+const fmtSpeed = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB/s' : (n / 1024).toFixed(0) + ' KB/s');
+const fmtLeft = s => !isFinite(s) || s < 0 ? '' : s >= 3600 ? Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min' : s >= 60 ? Math.floor(s / 60) + ' min ' + Math.floor(s % 60) + ' s' : Math.max(1, Math.round(s)) + ' s';
+function xferRow(id) {
+  let r = xRows.get(id); if (r) return r;
+  const row = document.createElement('div'); row.className = 'xr q';
+  row.innerHTML = '<span class="xi"></span><span class="xn"></span><span class="xb"><i></i></span><span class="xt"></span><button>Cancel</button>';
+  r = { row, ic: row.children[0], name: row.children[1], bar: row.querySelector('.xb i'), txt: row.children[3], btn: row.querySelector('button') };
+  r.btn.onclick = () => { const x = xState.get(id); if (x && (x.status === 'queued' || x.status === 'running')) api.xfer.cancel(id); else { clearTimeout(r.hideTimer); row.remove(); xRows.delete(id); xState.delete(id); renderXsum(); } };
+  $('xlist').appendChild(row); xRows.set(id, r); return r;
+}
+const xState = new Map();
+function renderXsum() {
+  const all = [...xState.values()], act = all.filter(x => x.status === 'running' || x.status === 'queued');
+  $('xfers').classList.toggle('hidden', !all.length);
+  $('xsum').textContent = act.length ? `${act.length} active` + (act.some(x => x.status === 'running') ? ` · ${fmtSpeed(act.reduce((a, x) => a + (x.speed || 0), 0))}` : '') : '';
+}
+api.xfer.onUpdate(x => {
+  const prev = xState.get(x.id); xState.set(x.id, x);
+  const r = xferRow(x.id), pct = x.total ? Math.min(100, Math.floor(x.done * 100 / x.total)) : 0, up = x.kind === 'up';
+  r.row.className = 'xr ' + ({ queued: 'q', running: 'r', done: 'd', error: 'e', cancelled: 'c' }[x.status]);
+  r.ic.textContent = up ? '⇧' : '⇩';
+  r.name.textContent = x.label; if (x.status === 'running' && x.file && x.file !== x.label) { const s = document.createElement('small'); s.textContent = x.file; r.name.appendChild(s); }
+  r.name.title = (up ? 'Upload to ' : 'Download to ') + x.target;
+  r.bar.style.width = (x.status === 'done' ? 100 : pct) + '%';
+  const left = x.speed > 0 && x.total ? fmtLeft((x.total - x.done) / x.speed) : '';
+  r.txt.textContent = x.status === 'queued' ? 'Waiting for the transfer before it…' : x.status === 'running' ? (x.total ? `${fmtSize(x.done)} / ${fmtSize(x.total)} · ${pct}%` : 'Preparing…') + (x.speed > 0 ? ` · ${fmtSpeed(x.speed)}` : '') + (left ? ` · ${left} left` : '')
+    : x.status === 'done' ? `Done · ${fmtSize(x.total || x.done)}` : x.status === 'cancelled' ? 'Cancelled' : 'Failed: ' + x.error;
+  r.btn.textContent = x.status === 'queued' || x.status === 'running' ? 'Cancel' : '✕'; r.btn.title = x.status === 'queued' || x.status === 'running' ? 'Stop this transfer (a half-copied file is removed)' : 'Remove from the list';
+  if (!prev || prev.status !== x.status) {
+    clearTimeout(r.hideTimer);
+    if (x.status === 'done' || x.status === 'cancelled') r.hideTimer = setTimeout(() => { r.row.remove(); xRows.delete(x.id); xState.delete(x.id); renderXsum(); }, x.status === 'done' ? 8000 : 4000);
+    if (x.status === 'done' || x.status === 'error' || x.status === 'cancelled') {
+      const t = tabs.get(x.tabId);
+      if (x.status === 'done') { setStatus(`${up ? 'Uploaded' : 'Downloaded'} ${x.label}` + (up ? '' : ' to ' + x.target)); if (up && t && t.sftpEl && t.cwd === x.target) sftpGo(t, t.cwd); }
+      else if (x.status === 'error') setStatus(`${up ? 'Upload' : 'Download'} of ${x.label} failed: ${x.error}`);
+      else setStatus(`${up ? 'Upload' : 'Download'} of ${x.label} cancelled`);
+    }
+  }
+  renderXsum();
+});
+$('xClear').onclick = () => { for (const [id, x] of [...xState]) if (x.status !== 'queued' && x.status !== 'running') { const r = xRows.get(id); if (r) { clearTimeout(r.hideTimer); r.row.remove(); } xRows.delete(id); xState.delete(id); } api.xfer.clear(); renderXsum(); };
 
 // ---------- toolbar / shortcuts ----------
 $('btnEdit').onclick = () => api.edit.openWindow();
@@ -890,7 +968,7 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey && e.code === 'Tab') { e.preventDefault(); const k = [...wsps.values()]; if (k.length) activateWs(k[(k.indexOf(activeWs) + 1) % k.length]); }
   if (!ON_MAC && e.ctrlKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoom(1); }
   if (!ON_MAC && e.ctrlKey && e.key === '-') { e.preventDefault(); zoom(-1); }
-  if (e.key === 'Escape') { $('modal').classList.add('hidden'); $('macroModal').classList.add('hidden'); if (!/^(downloading|installing)$/.test(upd.state)) $('updModal').classList.add('hidden'); $('findbar').classList.add('hidden'); $('themeModal').classList.add('hidden'); if (!$('vaultModal').classList.contains('hidden')) $('vaultCancel').click(); }
+  if (e.key === 'Escape') { $('modal').classList.add('hidden'); $('macroModal').classList.add('hidden'); if (!/^(downloading|installing)$/.test(upd.state)) $('updModal').classList.add('hidden'); $('findbar').classList.add('hidden'); $('themeModal').classList.add('hidden'); $('keyModal').classList.add('hidden'); if (!$('vaultModal').classList.contains('hidden')) $('vaultCancel').click(); }
 });
 window.addEventListener('resize', () => { for (const t of tabs.values()) try { t.fit?.fit(); } catch {} });
 startup();
@@ -946,7 +1024,20 @@ api.update.onProgress(p => { if (upd.state === 'downloading') { upd.pct = p; ren
 if (localStorage.getItem('noUpdateCheck') !== '1') setTimeout(async () => { const r = await api.update.check(); if (r && r.ok) { if (r.available) { upd.state = 'available'; upd.info = r; } else upd.state = 'uptodate'; upd.checkedAt = new Date(); renderUpd(); } }, 4000);
 
 // ---------- toolbar groups: Import/Export + Settings menus ----------
-$('btnIO').onclick = () => menu(btnPos($('btnIO')), [['⇩ Import sessions…', doImport], ['⇧ Export sessions…', doExport]]);
+// Sessions from other programs: OpenSSH's config file, PuTTY, MobaXterm (passwords are not imported: none of them keeps one in a form that can be read)
+const doImportFrom = async kind => {
+  if (!(await ensureUnlocked('Enter your encryption password to import sessions.'))) return;
+  setStatus('Importing…');
+  try {
+    const r = await api.sessions.importFrom(kind);
+    if (r?.canceled) return setStatus('Import cancelled');
+    if (r?.error) return setStatus(r.error);
+    const notes = (r.notes || []).map(x => `${x.name}: ${x.why}`);
+    setStatus(`Imported ${r.count} session${r.count === 1 ? '' : 's'}` + (r.skipped ? ` (${r.skipped} already existed)` : '') + (notes.length ? `. Not imported or changed: ${notes.slice(0, 3).join('; ')}${notes.length > 3 ? ' …' : ''}` : '') + (r.count ? '. Open each one and set the password if it needs one.' : ''));
+    if (r.count) loadSessions();
+  } catch (e) { setStatus('Import failed: ' + e.message); }
+};
+$('btnIO').onclick = () => menu(btnPos($('btnIO')), [['⇩ Import sessions…', doImport], ['⇧ Export sessions…', doExport], ['⇩ Import from your SSH config (~/.ssh/config)…', () => doImportFrom('sshconfig')], ['⇩ Import from PuTTY', () => doImportFrom('putty')], ['⇩ Import from MobaXterm…', () => doImportFrom('moba')]]);
 $('btnSettings').onclick = () => {
   const p = btnPos($('btnSettings')), right = localStorage.sideRight === '1';
   p.clientX = $('btnSettings').getBoundingClientRect().right - 220;
@@ -958,6 +1049,7 @@ $('btnSettings').onclick = () => {
     ['↔ Reset session pane width', () => { localStorage.removeItem('sideW'); applySide(); refitAll(); }],
     ['🎨 Appearance: themes and terminal colours…', openAppearance],
     ['🔑 Encryption password…', openVault],
+    ['🗝 Generate an SSH key…', () => openKeyGen()],
     ...(vaultOn && !vaultLocked ? [['🔒 Lock saved passwords now', lockNow]] : []),
     ['Open log folder', () => api.log.openFolder()],
     ['Show error log (for bug reports)', () => api.showErrorLog().then(r => { if (r && r.ok && !r.exists) setStatus('No errors have been logged'); })],

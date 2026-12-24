@@ -8,7 +8,7 @@ EV = json.load(open(ROOT + '/node_modules/electron/package.json', encoding='utf8
 for _a in ('arm64', 'x64'):
     _f = f'{CACHE}/electron-v{EV}-darwin-{_a}.zip'
     if not os.path.exists(_f): print('downloading', _f); urllib.request.urlretrieve(f'https://github.com/electron/electron/releases/download/v{EV}/electron-v{EV}-darwin-{_a}.zip', _f)
-APP_FILES = ['main.js', 'platform.js', 'sessionsio.js', 'vault.js', 'filebackends.js', 'updatecore.js', 'x11.js', 'preload.js', 'package.json', 'build/icon.png']
+APP_FILES = [f for f in pkg['build']['files'] if '*' not in f and not f.startswith('!')]   # the same single files electron-builder packs (main.js, socks.js, importers.js ...); folders are added below
 # production dependencies only
 paths = subprocess.run('npm ls --omit=dev --all --parseable', cwd=ROOT, shell=True, capture_output=True, text=True).stdout.split('\n')
 mods = sorted({p.strip().replace('\\', '/') for p in paths if '/node_modules/' in p.replace('\\', '/')})

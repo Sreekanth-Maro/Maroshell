@@ -17,7 +17,7 @@ class Page {
       if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error' && !/favicon|Autofill|dbus/i.test(d.params.entry.text + (d.params.entry.url || ''))) this.problems.push(`[${this.name || 'page'}] console error: ${d.params.entry.text} ${d.params.entry.url || ''}`.slice(0, 300));
       if (d.method === 'Runtime.consoleAPICalled' && d.params.type === 'error' && !/Failed when connecting: Connection closed/.test((d.params.args || []).map(a => a.value || a.description).join(' '))) this.problems.push(`[${this.name || 'page'}] console.error: ${(d.params.args || []).map(a => a.value || a.description).join(' ')}`.slice(0, 300));
     });
-    await this.send('Runtime.enable'); await this.send('Log.enable'); return this;
+    await this.send('Runtime.enable'); await this.send('Log.enable'); await this.send('Emulation.setFocusEmulationEnabled', { enabled: true }); /* typing must work whichever window is in front on the test computer */ return this;
   }
   send(method, params, timeout = 15000) {
     return new Promise(res => {

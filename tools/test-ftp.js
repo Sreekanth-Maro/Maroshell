@@ -6,7 +6,7 @@ let n = 0; const t = async (name, fn) => { try { await fn(); n++; console.log('P
 const rejects = async fn => { try { await fn(); return null; } catch (e) { return e; } };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'maro-ftp-'));
 // a fake basic-ftp client: `tree` maps a folder to what the server says it contains
-const fake = tree => ({ log: [], async list(dir) { return tree[dir] || []; }, async downloadTo(dest, remote) { this.log.push(remote); fs.writeFileSync(dest, 'DATA:' + remote); }, async pwd() { return '/'; } });
+const fake = tree => ({ log: [], closed: false, ftp: {}, trackProgress() {}, async size() { return 5; }, async list(dir) { return tree[dir] || []; }, async downloadTo(dest, remote) { this.log.push(remote); fs.writeFileSync(dest, 'DATA:' + remote); }, async pwd() { return '/'; } });
 const f = n => ({ name: n, isDirectory: false, isSymbolicLink: false }), d = n => ({ name: n, isDirectory: true, isSymbolicLink: false }), l = n => ({ name: n, isDirectory: false, isSymbolicLink: true });
 const dest = name => { const p = path.join(tmp, name); fs.mkdirSync(p, { recursive: true }); return p; };
 (async () => {

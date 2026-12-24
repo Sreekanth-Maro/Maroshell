@@ -8,12 +8,15 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const { spawn, execFile } = require('child_process');
-const { Client } = require('ssh2');
+const { Client, utils: sshUtils } = require('ssh2');
 const { WebSocketServer } = require('ws');
 const P = require('./platform');
 const SIO = require('./sessionsio');
+const IMP = require('./importers');
 const VAULT = require('./vault');
 const X11 = require('./x11');
+const FWD = require('./renderer/forwards.js'); // port-forward syntax, shared with the session dialog
+const { socksServer } = require('./socks');
 const { IS_WIN, IS_LINUX, IS_MAC } = P;
 
 // AppImage: the chrome-sandbox helper cannot be setuid inside the image, so Chromium's sandbox is unavailable there (same as every Electron AppImage).
@@ -183,18 +186,69 @@ ipcMain.handle('sessions:import', serial(async () => {
   if (r.canceled) return { canceled: true };
   let incoming; try { incoming = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')); } catch { return { error: 'Not a valid sessions file' }; }
   if (!Array.isArray(incoming)) return { error: 'Not a valid sessions file' };
+  return importSessions(incoming, { dedupe: false });
+}));
+// The part of an import that is the same for a MaroShell file and for another program's list: ask about risky settings, clean the entries,
+// give them new ids, optionally skip ones that already exist, seal the secrets and save.
+async function importSessions(incoming, { dedupe }) {
   const risky = SIO.riskyCount(incoming);
   let keepRisky = true;
   if (risky) {
-    const c = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Import without startup commands and tunnels', 'Import everything', 'Cancel'], defaultId: 0, cancelId: 2, title: 'Import sessions',
-      message: `${risky} session(s) in this file run a startup command or open port forwards when you connect.`, detail: 'A command typed automatically on connect runs on the server as you. Only keep them if you trust whoever made this file.' });
+    const test = process.env.MARO_TEST_IMPORT_CHOICE; // 0 / 1 / 2: the automated tests cannot click this box
+    const c = test !== undefined ? Number(test) : dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Import without startup commands, port forwards, agent and X11 forwarding', 'Import everything', 'Cancel'], defaultId: 0, cancelId: 2, title: 'Import sessions',
+      message: `${risky} session(s) in this list run a startup command, open port forwards, or share your SSH agent or screen when you connect.`, detail: 'A command typed automatically on connect runs on the server as you, and a forwarded agent or screen can be used by the server. Only keep them if you trust whoever made this list.' });
     if (c === 2) return { canceled: true };
     keepRisky = c === 1;
   }
-  const add = SIO.normalizeImport(incoming, { keepRisky, newId }), n = add.length;
-  const sealedAll = []; for (const s of add) sealedAll.push(await seal(s));
-  const list = readSessions(); list.push(...sealedAll);
-  writeJson('sessions.json', list); return { count: n };
+  const add = SIO.normalizeImport(incoming, { keepRisky, newId });
+  const list = readSessions(); let fresh = add, skipped = 0;
+  if (dedupe) { // importing the same list twice must not double everything: a session with the same name, host, port, user and type is skipped
+    const key = s => [s.type || 'ssh', String(s.host || '').toLowerCase(), s.port || '', s.username || '', s.name || ''].join('|');
+    const have = new Map(list.map(s => [key(s), s.id])); const redirect = new Map(); fresh = [];
+    for (const s of add) { const e = have.get(key(s)); if (e) { redirect.set(s.id, e); skipped++; } else { have.set(key(s), s.id); fresh.push(s); } }
+    for (const s of fresh) if (s.jump && redirect.has(s.jump)) s.jump = redirect.get(s.jump); // a jump host that was skipped as a duplicate: use the one that already exists
+  }
+  const sealedAll = []; for (const s of fresh) sealedAll.push(await seal(s));
+  list.push(...sealedAll); writeJson('sessions.json', list);
+  return { count: fresh.length, skipped };
+}
+// Import from other programs: OpenSSH's ~/.ssh/config, PuTTY, MobaXterm. kind: 'sshconfig' | 'putty' | 'moba'
+ipcMain.handle('sessions:import-from', serial(async (_e, kind) => {
+  if (isLocked()) return { error: 'Enter the encryption password first.' };
+  let res;
+  try {
+    if (kind === 'sshconfig') {
+      const sshDir = path.join(os.homedir(), '.ssh'), def = path.join(sshDir, 'config');
+      let file = def;
+      if (!fs.existsSync(def) || process.env.MARO_TEST_PICK_FILE) { const r = await pickPaths({ title: 'Choose your SSH config file', defaultPath: sshDir, properties: ['openFile'] }); if (r.canceled || !r.filePaths[0]) return { canceled: true }; file = r.filePaths[0]; }
+      const readFile = f => { try { const st = fs.statSync(f); return st.isFile() && st.size < 2 * 1024 * 1024 ? fs.readFileSync(f, 'utf8') : null; } catch { return null; } };
+      const listFiles = g => { try { const d = path.dirname(g), re = IMP.globToRe(path.basename(g)); return fs.readdirSync(d).filter(n => re.test(n)).sort().map(n => path.join(d, n)); } catch { return []; } };
+      const text = readFile(file); if (text == null) return { error: 'Could not read ' + file };
+      const defaultKeys = ['id_ed25519', 'id_ecdsa', 'id_rsa'].map(n => path.join(sshDir, n)).filter(f => fs.existsSync(f));
+      res = IMP.parseSshConfig(text, { home: os.homedir(), readFile, listFiles, defaultKeys });
+    } else if (kind === 'putty') {
+      let list = [];
+      if (IS_WIN) {
+        const out = await new Promise(r => execFile('reg', ['query', 'HKCU\Software\SimonTatham\PuTTY\Sessions', '/s'], { encoding: 'utf8', timeout: 15000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (_e2, so) => r(so || '')));
+        list = IMP.parsePuttyReg(out);
+      } else {
+        const d = path.join(os.homedir(), '.putty', 'sessions');
+        try { for (const n of fs.readdirSync(d).slice(0, 2000)) { try { list.push(IMP.parsePuttyFile(n, fs.readFileSync(path.join(d, n), 'utf8'))); } catch {} } } catch {}
+      }
+      if (!list.length) return { error: 'No PuTTY sessions were found on this computer.' };
+      res = IMP.parsePutty(list);
+    } else if (kind === 'moba') {
+      const base = process.env.APPDATA ? path.join(process.env.APPDATA, 'MobaXterm') : os.homedir();
+      const r = await pickPaths({ title: 'Choose a MobaXterm session file (MobaXterm.ini, or an exported .mxtsessions file)', defaultPath: base, properties: ['openFile'], filters: [{ name: 'MobaXterm sessions', extensions: ['mxtsessions', 'ini'] }, { name: 'All files', extensions: ['*'] }] });
+      if (r.canceled || !r.filePaths[0]) return { canceled: true };
+      const st = fs.statSync(r.filePaths[0]); if (st.size > 20 * 1024 * 1024) return { error: 'That file is too big to be a MobaXterm session list.' };
+      res = IMP.parseMobaxterm(IMP.decodeText(fs.readFileSync(r.filePaths[0])));
+    } else return { error: 'Unknown import source' };
+  } catch (e) { return { error: 'Could not import: ' + e.message }; }
+  if (!res.sessions.length) return { count: 0, skipped: 0, notes: res.skipped.slice(0, 8), error: res.skipped.length ? '' : 'No sessions were found in it.' };
+  const r2 = await importSessions(res.sessions, { dedupe: true });
+  if (r2.canceled) return r2;
+  return { ...r2, notes: res.skipped.slice(0, 8) };
 }));
 
 // ---------- encryption password (optional) ----------
@@ -261,6 +315,42 @@ ipcMain.handle('vault:disable', vaultOp(async (_e, pw) => {
 const autoUnlock = async () => {
   try { const m = vaultMeta(); if (!m || !m.remember) return; const k = Buffer.from(await dec(m.remember), 'base64'); if (k.length === 32 && VAULT.verify(m, k)) vaultKey = k; } catch {}
 };
+
+// ---------- SSH keys: generate a key pair, and put its public half on a server ----------
+// The private key is written where the user chooses (owner-only permissions) and never leaves this computer; a passphrase only encrypts that file.
+const pubFingerprint = line => { try { return 'SHA256:' + crypto.createHash('sha256').update(Buffer.from(String(line).trim().split(/\s+/)[1], 'base64')).digest('base64').replace(/=+$/, ''); } catch { return ''; } };
+const PUBKEY_RE = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)) [A-Za-z0-9+\/=]+(?: [\w@.+\- ]*)?$/;
+ipcMain.handle('keys:generate', async (e, o) => {
+  try {
+    o = o || {}; const type = ['ed25519', 'rsa', 'ecdsa'].includes(o.type) ? o.type : 'ed25519';
+    const comment = String(o.comment || '').replace(/[^\w@.+\- ]/g, '').trim().slice(0, 80) || 'maroshell', pass = String(o.passphrase || '');
+    if (pass && pass.length < 5) return { ok: false, error: 'A passphrase needs at least 5 characters (or leave it empty).' };
+    const sshDir = path.join(os.homedir(), '.ssh'), def = path.join(sshDir, 'id_' + type);
+    const r = process.env.MARO_TEST_KEY_PATH ? { canceled: false, filePath: process.env.MARO_TEST_KEY_PATH } // the tests cannot click a save dialog
+      : await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender) || win, { title: 'Save the new private key as', defaultPath: fs.existsSync(def) ? path.join(sshDir, 'id_' + type + '_' + Date.now().toString(36)) : def, buttonLabel: 'Generate and save' }); // never proposes a name that would overwrite an existing key
+    if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+    const file = r.filePath; fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const kp = await new Promise((res, rej) => sshUtils.generateKeyPair(type, { comment, ...(type === 'rsa' ? { bits: 4096 } : type === 'ecdsa' ? { bits: 256 } : {}), ...(pass ? { passphrase: pass, cipher: 'aes256-ctr', rounds: 16 } : {}) }, (er, k) => er ? rej(er) : res(k)));
+    fs.writeFileSync(file, kp.private, { mode: 0o600 }); try { fs.chmodSync(file, 0o600); } catch {}
+    if (IS_WIN) await new Promise(res => execFile('icacls', [file, '/inheritance:r', '/grant:r', os.userInfo().username + ':F'], { windowsHide: true, timeout: 8000 }, () => res())); // only you may read the key file (best effort)
+    fs.writeFileSync(file + '.pub', kp.public.trim() + '\n', { mode: 0o644 });
+    return { ok: true, path: file, pubPath: file + '.pub', publicKey: kp.public.trim(), fingerprint: pubFingerprint(kp.public), type, encrypted: !!pass };
+  } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
+});
+// Like ssh-copy-id: adds the public key to ~/.ssh/authorized_keys on the server of an open SSH tab (once, with the right permissions).
+ipcMain.handle('keys:install', (_e, tabId, pub) => new Promise(resolve => {
+  const c = conns.get(String(tabId)); pub = String(pub || '').trim();
+  if (!c || c.kind !== 'ssh' || !c.client) return resolve({ ok: false, error: 'Open an SSH session first and select its tab.' });
+  if (!PUBKEY_RE.test(pub)) return resolve({ ok: false, error: 'That does not look like a public key.' });
+  const cmd = `umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys; grep -qxF '${pub}' ~/.ssh/authorized_keys || printf '%s\\n' '${pub}' >> ~/.ssh/authorized_keys; chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys; echo MARO_KEY_OK`;
+  try {
+    c.client.exec(cmd, (err, ch) => {
+      if (err) return resolve({ ok: false, error: err.message });
+      let out = ''; ch.on('data', d => { if (out.length < 2000) out += d; }); ch.stderr.on('data', d => { if (out.length < 2000) out += d; });
+      ch.on('close', () => resolve(out.includes('MARO_KEY_OK') ? { ok: true } : { ok: false, error: out.trim().slice(0, 200) || 'The server did not accept the command (is it a Linux or macOS server?)' }));
+    });
+  } catch (e) { resolve({ ok: false, error: e.message }); }
+}));
 
 // ---------- macros: recorded keystrokes can include a typed password, so they are kept encrypted (system keyring), not in the page's plain storage ----------
 ipcMain.handle('macros:load', async () => {
@@ -392,7 +482,7 @@ ipcMain.handle('net:check', async (_e, targets) => {
 });
 
 // ---------- connections ----------
-const send = (ch, ...a) => { if (win && !win.isDestroyed()) win.webContents.send(ch, ...a); };
+const send = (ch, ...a) => { if (ch === 'ssh:closed') cancelTabTransfers(a[0]); if (win && !win.isDestroyed()) win.webContents.send(ch, ...a); }; // a closed connection stops its transfers
 const outText = (id, t) => send('ssh:data', id, Buffer.from(t, 'utf8').toString('binary'));
 
 const khRead = () => {
@@ -678,7 +768,7 @@ function connectSsh(tabId, cfg, resolve) {
 
   client.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => cfg.password || '')));
   // X11 forwarding (optional per session): the server gets a throw-away cookie; connections it opens back are joined to the X server on this computer
-  let x11 = null;
+  let x11 = null, agentFwd = false; // agentFwd: the server may ask the SSH agent on this computer to sign (ssh -A); set below once an agent is found
   if (cfg.x11) {
     const disp = X11.parseDisplay(cfg.x11Display || (IS_WIN ? '' : process.env.DISPLAY || (IS_MAC ? macDisplay() : '')), IS_WIN);
     if (!disp) setTimeout(() => outText(tabId, `\r\n\x1b[33m[x11 forwarding is off: the display "${String(cfg.x11Display || process.env.DISPLAY || '').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 40)}" is not valid. Use a form like :0 or 127.0.0.1:0]\x1b[0m\r\n`), 800);
@@ -688,8 +778,15 @@ function connectSsh(tabId, cfg, resolve) {
       client.on('x11', X11.forwarder({ disp, fakeCookie: fake, real: X11.readCookie(disp, process.env), warn: t => outText(tabId, `\r\n\x1b[33m[x11: ${t}]\x1b[0m\r\n`) }));
     }
   }
+  // remote forwards: the server announces a connection that arrived on a port we asked it to listen on
+  client.on('tcp connection', (info, accept, reject) => {
+    const t = entry.remote && entry.remote.get(info.destPort); if (!t) return reject();
+    const sock = net.connect({ host: t.lhost, port: t.lport }); let accepted = false;
+    sock.on('connect', () => { accepted = true; const ch = accept(); sock.pipe(ch); ch.pipe(sock); ch.on('close', () => sock.destroy()); ch.on('error', () => sock.destroy()); sock.on('close', () => { try { ch.close(); } catch {} }); });
+    sock.on('error', () => { if (!accepted) { accepted = true; reject(); } else sock.destroy(); });
+  });
   client.on('ready', () => {
-    const startShell = withX11 => client.shell({ term: 'xterm-256color', cols: cfg.cols || 120, rows: cfg.rows || 30 }, { env: { LC_MARO: tabId }, ...(withX11 ? { x11: x11.cfg } : {}) }, (err, stream) => {
+    const startShell = withX11 => client.shell({ term: 'xterm-256color', cols: cfg.cols || 120, rows: cfg.rows || 30 }, { env: { LC_MARO: tabId }, ...(withX11 ? { x11: x11.cfg } : {}), ...(agentFwd ? { agentForward: true } : {}) }, (err, stream) => {
       if (err && withX11) { setTimeout(() => outText(tabId, `\r\n\x1b[33m[x11 forwarding was refused by the server (${err.message}). Check "X11Forwarding yes" in its sshd_config. Continuing without it.]\x1b[0m\r\n`), 800); return startShell(false); }
       if (err) return fail(err.message);
       entry.stream = stream; done = true; entry.live = true;
@@ -714,16 +811,35 @@ function connectSsh(tabId, cfg, resolve) {
   };
   try {
     Object.assign(opts, authOpts(cfg));
+    if (cfg.agentForward) { // ssh -A: needs a running agent (Windows: the OpenSSH Authentication Agent service; Linux and macOS: ssh-agent)
+      const sock = IS_WIN ? '\\\\.\\pipe\\openssh-ssh-agent' : process.env.SSH_AUTH_SOCK;
+      if (sock && (!IS_WIN || fs.existsSync(sock))) { if (!opts.agent) opts.agent = sock; agentFwd = true; }
+      else setTimeout(() => outText(tabId, '\r\n\x1b[33m[agent forwarding is off: no SSH agent is running on this computer' + (IS_WIN ? ' (start the "OpenSSH Authentication Agent" service and add your key with ssh-add)' : ' (SSH_AUTH_SOCK is not set; start ssh-agent and run ssh-add)') + ']\x1b[0m\r\n'), 800);
+    }
     if (cfg.jumps && cfg.jumps.length) throughJumps(cfg, entry).then(sock => { if (conns.get(tabId) !== entry) { entry.jumps.forEach(j => { try { j.end(); } catch {} }); return fail('Cancelled'); } opts.sock = sock; client.connect(opts); }).catch(e => fail(e.message));
     else client.connect(opts);
   } catch (e) { fail(e.message); }
 }
 
 const okPort = n => Number.isInteger(n) && n >= 1 && n <= 65535;
-function startTunnel(entry, tabId, t) {
-  const lport = Number(t && t.lport), rport = Number(t && t.rport), rhost = String((t && t.rhost) || '').trim();
-  if (!okPort(lport) || !okPort(rport) || !rhost || /\s/.test(rhost)) { const c = x => String(x).replace(/[\x00-\x1f\x7f]/g, '').slice(0, 60); outText(tabId, `\r\n\x1b[31m[tunnel skipped: "${c(t && t.lport)}:${c(t && t.rhost)}:${c(t && t.rport)}" needs ports between 1 and 65535 and a host]\x1b[0m\r\n`); return; }
-  t = { ...t, rhost };
+// A SOCKS5 proxy on this computer (127.0.0.1 only) whose connections leave through the SSH server (like ssh -D).
+function startSocks(entry, tabId, t) {
+  const srv = socksServer(t.lport, (host, port, cb) => entry.client.forwardOut('127.0.0.1', 0, host, port, (err, ch) => cb(err, ch)));
+  srv.on('error', e => outText(tabId, `\r\n\x1b[31m[SOCKS proxy ${t.lport} failed: ${e.message}]\x1b[0m\r\n`));
+  srv.on('listening', () => outText(tabId, `\x1b[32m[tunnel] SOCKS5 proxy on localhost:${t.lport}, going out through this server\x1b[0m\r\n`));
+  entry.servers.push(srv);
+}
+// The server listens on its own loopback and sends each connection back here, to lhost:lport (like ssh -R). Answered by the 'tcp connection' handler in connectSsh.
+function startRemoteForward(entry, tabId, t) {
+  entry.remote = entry.remote || new Map(); entry.remote.set(t.bport, t);
+  entry.client.forwardIn('127.0.0.1', t.bport, err => outText(tabId, err ? `\r\n\x1b[31m[remote forward ${t.bport} failed: ${String(err.message).replace(/[\x00-\x1f\x7f]/g, '')}. The server may forbid it (AllowTcpForwarding) or the port may be in use.]\x1b[0m\r\n` : `\x1b[32m[tunnel] server:${t.bport} -> ${t.lhost}:${t.lport} (on this computer)\x1b[0m\r\n`));
+}
+function startTunnel(entry, tabId, t0) {
+  const t = FWD.normalize(t0), c = x => String(x == null ? '' : x).replace(/[\x00-\x1f\x7f]/g, '').slice(0, 60);
+  if (!t) { outText(tabId, `\r\n\x1b[31m[tunnel skipped: "${c(t0 && t0.lport)}:${c(t0 && t0.rhost)}:${c(t0 && t0.rport)}" needs ports between 1 and 65535 and a host]\x1b[0m\r\n`); return; }
+  if (t.type === 'D') return startSocks(entry, tabId, t);
+  if (t.type === 'R') return startRemoteForward(entry, tabId, t);
+  const lport = t.lport, rport = t.rport;
   const srv = net.createServer(sock => {
     sock.on('error', () => {}); // a client reset before forwardOut returns must not crash the app
     entry.client.forwardOut('127.0.0.1', sock.remotePort || 0, t.rhost, rport, (err, ch) => {
@@ -984,7 +1100,7 @@ ipcMain.handle('ssh:connect', (_e, tabId, cfg) => new Promise(resolve => {
 }));
 ipcMain.on('ssh:write', (_e, id, data) => { const c = conns.get(id); if (c) c.write(Buffer.from(data, 'binary')); });
 ipcMain.on('ssh:resize', (_e, id, cols, rows) => { const c = conns.get(id); if (c) c.resize(cols, rows); });
-ipcMain.on('ssh:close', (_e, id) => { const c = conns.get(id); if (c) { c.close(); conns.delete(id); } });
+ipcMain.on('ssh:close', (_e, id) => { cancelTabTransfers(id); const c = conns.get(id); if (c) { c.close(); conns.delete(id); } });
 
 // ---------- file browsers: one interface for SFTP / FTP / S3 ----------
 // File-browser calls on an SSH session end with an error when the connection closes, instead of waiting forever for an answer that never comes.
@@ -995,6 +1111,37 @@ const filesOf = id => {
 };
 const wrap = fn => async (_e, ...a) => { try { return { ok: true, data: await fn(...a) }; } catch (e) { return { ok: false, error: e.message, code: e.code }; } };
 const { MAX_EDIT, changedErr, tooBig, p, safeName, inside, partName, finishPart, sortItems, posix, sftpFiles, ftpFiles, s3Files } = require('./filebackends');
+
+// ---------- transfers: a queue per connection, progress, speed, cancel ----------
+// Uploads and downloads no longer block the file panel: they are queued (one at a time per connection), run in the background, report progress to the
+// Transfers bar ('xfer:update') and can be cancelled; a cancelled or failed one leaves no half-written file behind.
+const transfers = new Map(), xferChains = new Map(); let xferSeq = 0;
+const xferActive = t => t.status === 'queued' || t.status === 'running';
+const xferPublic = t => ({ id: t.id, tabId: t.tabId, kind: t.kind, label: t.label, count: t.count, target: t.target, status: t.status, total: t.total, done: t.done, file: t.file, error: t.error, speed: t.speed });
+const xferSend = (t, force) => { const now = Date.now(); if (!force && now - (t.lastSent || 0) < 200) return; t.lastSent = now; send('xfer:update', xferPublic(t)); };
+function enqueueTransfer({ tabId, kind, label, count, target, run }) {
+  for (const [k, o] of transfers) if (!xferActive(o) && Date.now() - (o.ended || 0) > 3600e3) transfers.delete(k); // finished long ago: forget
+  const t = { id: 'x' + (++xferSeq), tabId, kind, label, count, target, status: 'queued', total: 0, done: 0, file: '', error: '', speed: 0, ac: new AbortController(), samples: [] };
+  transfers.set(t.id, t); xferSend(t, true);
+  const ctl = { signal: t.ac.signal, total: n => { t.total += n; xferSend(t, true); }, file: f => { t.file = f; xferSend(t); },
+    add: n => { t.done += n; const now = Date.now(); t.samples.push([now, t.done]); while (t.samples.length > 1 && now - t.samples[0][0] > 4000) t.samples.shift(); const a = t.samples[0]; t.speed = now > a[0] ? (t.done - a[1]) * 1000 / (now - a[0]) : 0; xferSend(t); } };
+  const job = (xferChains.get(tabId) || Promise.resolve()).then(async () => {
+    if (t.status === 'cancelled') return;
+    t.status = 'running'; xferSend(t, true);
+    try { await run(ctl); t.status = 'done'; }
+    catch (e) { if (t.ac.signal.aborted || (e && e.code === 'CANCELLED')) t.status = 'cancelled'; else { t.status = 'error'; t.error = String((e && e.message) || e).slice(0, 300); } }
+    t.speed = 0; t.ended = Date.now(); xferSend(t, true);
+  });
+  xferChains.set(tabId, job.catch(() => {}));
+  return t.id;
+}
+const cancelTransfer = t => { if (!t || !xferActive(t)) return false; t.ac.abort(); if (t.status === 'queued') { t.status = 'cancelled'; t.ended = Date.now(); xferSend(t, true); } return true; };
+const cancelTabTransfers = tabId => { for (const t of transfers.values()) if (t.tabId === tabId) cancelTransfer(t); };
+ipcMain.handle('xfer:cancel', (_e, id) => cancelTransfer(transfers.get(String(id))));
+ipcMain.handle('xfer:list', () => [...transfers.values()].map(xferPublic));
+ipcMain.handle('xfer:clear', () => { for (const [k, t] of transfers) if (!xferActive(t)) transfers.delete(k); return true; });
+// The automated tests cannot click a native file dialog: MARO_TEST_PICK_FILE names a JSON file holding the paths the dialog should return.
+const pickPaths = async (opts) => { if (process.env.MARO_TEST_PICK_FILE) { try { return { canceled: false, filePaths: JSON.parse(fs.readFileSync(process.env.MARO_TEST_PICK_FILE, 'utf8')) }; } catch { return { canceled: true, filePaths: [] }; } } return dialog.showOpenDialog(win, opts); };
 
 // ---------- MaroText: its own window (one window, one tab per file) ----------
 let edWin = null, edReady = false, edQueue = [], edForce = false, edPending = null, quitting = false, mainClosing = false;
@@ -1086,33 +1233,40 @@ ipcMain.handle('sftp:list', wrap((id, dir) => filesOf(id).list(dir)));
 ipcMain.handle('sftp:mkdir', wrap((id, d) => filesOf(id).mkdir(d)));
 ipcMain.handle('sftp:rename', wrap((id, a, b) => filesOf(id).rename(a, b)));
 ipcMain.handle('sftp:delete', wrap((id, rp, isDir) => filesOf(id).del(rp, isDir)));
-ipcMain.handle('sftp:download', wrap(async (id, items) => {
+ipcMain.handle('sftp:download', wrap(async (id, items, quick) => {
   const f = filesOf(id);
-  const r = await dialog.showOpenDialog(win, { title: 'Download to folder', properties: ['openDirectory', 'createDirectory'] });
-  if (r.canceled) return { canceled: true };
-  await f.download(items, r.filePaths[0]); return { count: items.length };
+  items = (Array.isArray(items) ? items : []).filter(i => i && typeof i.name === 'string' && typeof i.path === 'string').map(i => ({ name: i.name, path: i.path, dir: !!i.dir }));
+  if (!items.length) throw new Error('Nothing to download');
+  let dir;
+  if (quick) dir = app.getPath('downloads'); // the "Download to Downloads folder" shortcut: no dialog
+  else { const r = await pickPaths({ title: 'Download to folder', properties: ['openDirectory', 'createDirectory'] }); if (r.canceled || !r.filePaths[0]) return { canceled: true }; dir = r.filePaths[0]; }
+  enqueueTransfer({ tabId: id, kind: 'down', label: items.length === 1 ? items[0].name : items.length + ' items', count: items.length, target: dir, run: ctl => f.download(items, dir, ctl) });
+  return { queued: items.length };
 }));
 ipcMain.handle('sftp:upload', wrap(async (id, remoteDir, localPaths) => {
   const f = filesOf(id);
   if (!localPaths) {
-    const r = await dialog.showOpenDialog(win, { title: 'Upload files', properties: ['openFile', 'multiSelections'] });
+    const r = await pickPaths({ title: 'Upload files', properties: ['openFile', 'multiSelections'] });
     if (r.canceled) return { canceled: true };
     localPaths = r.filePaths;
   }
   localPaths = (Array.isArray(localPaths) ? localPaths : []).filter(x => typeof x === 'string' && x && fs.existsSync(x));
   if (!localPaths.length) throw new Error('Nothing to upload');
-  await f.upload(String(remoteDir), localPaths); return { count: localPaths.length };
+  const to = String(remoteDir);
+  enqueueTransfer({ tabId: id, kind: 'up', label: localPaths.length === 1 ? path.basename(localPaths[0]) : localPaths.length + ' items', count: localPaths.length, target: to, run: ctl => f.upload(to, localPaths, ctl) });
+  return { queued: localPaths.length };
 }));
 
 // ---------- FTP / FTPS ----------
 async function connectFtp(tabId, cfg, resolve) {
   const { Client: FtpClient } = require('basic-ftp');
-  const client = new FtpClient(30000);
-  try {
-    await client.access({ host: cfg.host, port: Number(cfg.port) || 21, user: cfg.username || 'anonymous', password: cfg.password || 'anonymous@', secure: cfg.ftps ? true : false });
-  } catch (e) { client.close(); return resolve({ ok: false, error: e.message }); }
-  conns.set(tabId, { kind: 'ftp', label: cfg.name || cfg.host, write() {}, resize() {}, close: () => client.close(), files: ftpFiles(client) });
-  client.ftp.socket.on('close', () => { if (conns.delete(tabId)) send('ssh:closed', tabId); });
+  const open = async () => { const c = new FtpClient(30000); try { await c.access({ host: cfg.host, port: Number(cfg.port) || 21, user: cfg.username || 'anonymous', password: cfg.password || 'anonymous@', secure: cfg.ftps ? true : false }); } catch (e) { c.close(); throw e; } return c; };
+  let client; try { client = await open(); } catch (e) { return resolve({ ok: false, error: e.message }); }
+  const entry = { kind: 'ftp', label: cfg.name || cfg.host, write() {}, resize() {}, close: () => { entry.closing = true; client.close(); }, files: null };
+  // a dropped connection ends the tab, except one we closed ourselves to stop a transfer (client.__intentional): the next operation reconnects
+  const watch = c => c.ftp.socket.on('close', () => { if (c === client && !c.__intentional && !entry.closing && conns.get(tabId) === entry) { conns.delete(tabId); send('ssh:closed', tabId); } });
+  entry.files = ftpFiles(client, { reopen: async () => { const c = await open(); client = c; watch(c); return c; } });
+  conns.set(tabId, entry); watch(client);
   resolve({ ok: true });
 }
 

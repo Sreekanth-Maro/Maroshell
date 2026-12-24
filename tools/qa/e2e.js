@@ -71,7 +71,7 @@ SECTIONS.sessions = async () => {
   await fillDlg({ f_tun: '8080:[::1]:5432' }); await save(); await sleep(700);
   S.ok('port-forward to an IPv6 host is accepted', (await sessionsNow()).length === 2);
   list = await sessionsNow(); const tunSaved = await M.ev(`JSON.stringify(sessions.find(s => s.name === 'tun').tunnels)`);
-  S.ok('port forwards are stored as numbers', tunSaved === J([{ lport: 8080, rhost: '[::1]', rport: 5432 }]), tunSaved);
+  S.ok('port forwards are stored as numbers', tunSaved === J([{ type: 'L', lport: 8080, rhost: '::1', rport: 5432 }]), tunSaved); // brackets are only for typing: the server is asked for the plain address
 
   // edit keeps the id (no duplicate)
   await M.ev(`openDlg(sessions.find(s => s.name === 'Web 1')); 1`); await fillDlg({ f_name: 'Web 1 renamed' }); await save(); await sleep(600);

@@ -5,8 +5,9 @@ const on = (c, cb) => ipcRenderer.on(c, (_e, ...a) => cb(...a));
 const pathsOf = files => [...(files || [])].map(f => { try { return webUtils.getPathForFile(f); } catch { return ''; } }).filter(Boolean);
 
 contextBridge.exposeInMainWorld('api', {
-  sessions: { list: () => inv('sessions:list'), save: s => inv('sessions:save', s), del: ids => inv('sessions:delete', ids), export: () => inv('sessions:export'), import: () => inv('sessions:import') },
+  sessions: { list: () => inv('sessions:list'), save: s => inv('sessions:save', s), del: ids => inv('sessions:delete', ids), export: () => inv('sessions:export'), import: () => inv('sessions:import'), importFrom: kind => inv('sessions:import-from', kind) },
   vault: { status: () => inv('vault:status'), enable: (pw, remember) => inv('vault:enable', pw, !!remember), unlock: (pw, remember) => inv('vault:unlock', pw, !!remember), remember: on => inv('vault:remember', !!on), lock: () => inv('vault:lock'), change: (o, n) => inv('vault:change', o, n), disable: pw => inv('vault:disable', pw) },
+  keys: { generate: o => inv('keys:generate', o), install: (tabId, pub) => inv('keys:install', tabId, pub) },
   macros: { load: () => inv('macros:load'), save: l => inv('macros:save', l) },
   clip: { read: () => inv('clip:read'), write: t => ipcRenderer.send('clip:write', t) },
   pickKey: () => inv('dlg:openKey'),
@@ -39,9 +40,10 @@ contextBridge.exposeInMainWorld('api', {
     localOpen: () => inv('edit:local-open'), localDropFiles: files => inv('edit:local-drop', pathsOf(files)), localRead: p => inv('edit:local-read', p),
     localSave: (p, buf, expect) => inv('edit:local-save', p, buf, expect), localSaveAs: (name, buf) => inv('edit:local-saveas', name, buf)
   },
+  xfer: { cancel: id => inv('xfer:cancel', id), list: () => inv('xfer:list'), clear: () => inv('xfer:clear'), onUpdate: cb => on('xfer:update', cb) },
   sftp: {
     list: (id, d) => inv('sftp:list', id, d), mkdir: (id, d) => inv('sftp:mkdir', id, d),
     rename: (id, a, b) => inv('sftp:rename', id, a, b), del: (id, p, d) => inv('sftp:delete', id, p, d),
-    download: (id, items) => inv('sftp:download', id, items), upload: (id, dir) => inv('sftp:upload', id, dir), uploadFiles: (id, dir, files) => inv('sftp:upload', id, dir, pathsOf(files))
+    download: (id, items, quick) => inv('sftp:download', id, items, !!quick), upload: (id, dir) => inv('sftp:upload', id, dir), uploadFiles: (id, dir, files) => inv('sftp:upload', id, dir, pathsOf(files))
   }
 });
