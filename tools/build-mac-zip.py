@@ -1,7 +1,7 @@
 # Assemble MaroShell.app for macOS (zip, one per CPU type) from the official Electron macOS build. electron-builder cannot target macOS from Windows or Linux,
 # and GitHub's macOS build machines are not always available, so this does it without a Mac:  python tools/build-mac-zip.py   ->  dist-local/mac/
 # The zip holds MaroShell.app (unsigned) plus open-maroshell.command, which signs it ad hoc on the user's Mac (Apple Silicon refuses unsigned native code).
-import zipfile, os, re, json, struct, subprocess, sys, time, urllib.request
+import zipfile, tarfile, os, re, json, struct, subprocess, sys, time, urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace('\\', '/'); CACHE = ROOT + '/dist-local/mac-cache'; OUT = ROOT + '/dist-local/mac'; os.makedirs(OUT, exist_ok=True); os.makedirs(CACHE, exist_ok=True)
 pkg = json.load(open(ROOT + '/package.json', encoding='utf8')); VER = pkg['version']
 EV = json.load(open(ROOT + '/node_modules/electron/package.json', encoding='utf8'))['version']   # the same Electron the other platforms use
@@ -61,7 +61,19 @@ for arch in ['arm64', 'x64']:
         zi = zipfile.ZipInfo(base + 'app/' + rel, time.localtime(os.path.getmtime(full))[:6]); zi.create_system = 3
         zi.external_attr = ((0o755 if EXEC.search('/' + rel) else 0o644) | 0o100000) << 16; zi.compress_type = zipfile.ZIP_DEFLATED
         z.writestr(zi, open(full, 'rb').read()); n += 1
-    helper = '#!/bin/bash\n# Run this once in Terminal (right-click > Open, or:  bash open-maroshell.command ). It makes the unsigned test build launchable on this Mac.\ncd "$(dirname "$0")" || exit 1\nxattr -cr MaroShell.app\n# Apple Silicon refuses unsigned native code, so sign the native modules first, then the app (ad hoc: no Apple account needed)\nfind MaroShell.app/Contents/Resources/app -type f \\( -name "*.node" -o -name spawn-helper -o -name "*.dylib" \\) -exec codesign --force --sign - {} \\;\ncodesign --force --deep --sign - MaroShell.app && echo "signed (ad hoc)"\nopen MaroShell.app\n'
+    # FreeRDP for macOS, built on a Mac by tools/build-freerdp-mac.sh (dist-local/freerdp-mac-<arch>.tar.gz): RDP then works without Homebrew
+    tarp = f'{ROOT}/dist-local/freerdp-mac-{arch}.tar.gz'; fr = 0
+    if os.path.exists(tarp):
+        with tarfile.open(tarp) as tf:
+            for m in tf.getmembers():
+                nm = m.name[2:] if m.name.startswith('./') else m.name
+                if not nm or m.isdir() or os.path.basename(nm).startswith('._'): continue   # '._x' files are macOS metadata, not part of the program
+                zi = zipfile.ZipInfo(base + 'freerdp/' + nm, time.localtime()[:6]); zi.create_system = 3; zi.compress_type = zipfile.ZIP_DEFLATED
+                if m.issym(): zi.external_attr = 0o120755 << 16; z.writestr(zi, m.linkname)
+                elif m.isfile(): zi.external_attr = ((0o755 if m.mode & 0o111 else 0o644) | 0o100000) << 16; z.writestr(zi, tf.extractfile(m).read()); fr += 1
+        print('  FreeRDP included:', fr, 'files from', os.path.basename(tarp))
+    else: print('  no FreeRDP bundle for', arch, '(RDP will need: brew install freerdp)')
+    helper = '#!/bin/bash\n# Run this once in Terminal (right-click > Open, or:  bash open-maroshell.command ). It makes the unsigned test build launchable on this Mac.\ncd "$(dirname "$0")" || exit 1\nxattr -cr MaroShell.app\n# Apple Silicon refuses unsigned native code, so sign the native modules first, then the app (ad hoc: no Apple account needed)\nfind MaroShell.app/Contents/Resources/app -type f \\( -name "*.node" -o -name spawn-helper -o -name "*.dylib" \\) -exec codesign --force --sign - {} \\;\n[ -d MaroShell.app/Contents/Resources/freerdp ] && find MaroShell.app/Contents/Resources/freerdp -type f -exec codesign --force --sign - {} \\;\ncodesign --force --deep --sign - MaroShell.app && echo "signed (ad hoc)"\nopen MaroShell.app\n'
     h = zipfile.ZipInfo('open-maroshell.command', time.localtime()[:6]); h.external_attr = (0o100755) << 16; h.create_system = 3; z.writestr(h, helper)
     r = zipfile.ZipInfo('README-FIRST.txt', time.localtime()[:6]); r.external_attr = (0o100644) << 16; r.create_system = 3
     z.writestr(r, f"MaroShell {VER} for macOS ({arch}) - not signed or notarized by Apple.\n\n1. Unzip (double-click the zip, or: ditto -x -k <zip> <folder>  -- not 'unzip', which can lose links).\n2. In Terminal:   bash open-maroshell.command\n   (it removes the download quarantine flag, signs the app ad hoc so Apple Silicon will run it, and opens it)\n   If macOS still blocks it: System Settings > Privacy & Security > scroll down > 'MaroShell was blocked' > Open Anyway.\n4. The first start asks for your Mac login password (Keychain): see the README, section 'macOS, step by step'.\n5. Needs macOS 13 or newer. RDP needs FreeRDP:  brew install freerdp\n\nNothing was compiled for this zip: the app is the official Electron {EV} with MaroShell's files added.\n")

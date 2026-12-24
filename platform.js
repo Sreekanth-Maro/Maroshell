@@ -31,6 +31,10 @@ function findExe(names, envPath = process.env.PATH || '') {
   return null;
 }
 
+// The FreeRDP shipped inside the app: Linux has xfreerdp3 (embedded in the tab), macOS has the SDL client (its own window). First match wins.
+const BUNDLED_FREERDP = { linux: ['xfreerdp3'], darwin: ['sdl-freerdp3', 'sdl-freerdp', 'sdl3-freerdp', 'xfreerdp3', 'xfreerdp'] };
+const bundledFreerdp = (dir, platform = process.platform, exists = fs.existsSync) => { for (const n of BUNDLED_FREERDP[platform] || []) { const b = path.join(dir, 'bin', n); if (exists(b)) return b; } return null; };
+
 // Linux RDP is handled by FreeRDP in its own window (Microsoft's RDP control only exists on Windows).
 const FREERDP_BINS = ['xfreerdp3', 'xfreerdp', 'freerdp', 'sdl-freerdp3', 'sdl-freerdp', 'wlfreerdp3', 'wlfreerdp'];
 function freerdpMajor(bin, execFileSync, env) {
@@ -77,4 +81,4 @@ function freerdpInstallPlan(has, aptHasV3) {
 const UPDATE_ASSET = { exe: /^MaroShell-Setup-.*\.exe$/, appimage: /^MaroShell-.*-linux-x64\.AppImage$/, deb: /^MaroShell-.*-linux-x64\.deb$/ };
 const updateAssetRe = kind => UPDATE_ASSET[kind];
 
-module.exports = { IS_WIN, IS_LINUX, IS_MAC, withBrew, cleanEnv, findExe, FREERDP_BINS, freerdpMajor, freerdpArgs, freerdpExplain, freerdpInstallPlan, updateAssetRe };
+module.exports = { IS_WIN, IS_LINUX, IS_MAC, withBrew, bundledFreerdp, cleanEnv, findExe, FREERDP_BINS, freerdpMajor, freerdpArgs, freerdpExplain, freerdpInstallPlan, updateAssetRe };

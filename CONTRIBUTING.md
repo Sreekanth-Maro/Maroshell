@@ -17,6 +17,7 @@ npm run icon       # regenerate build/icon.ico from renderer/logo.svg
 Requires Node 20+ . On Linux the app runs with `npm start` and builds with `npm run dist:linux` (needs `python3`, `make`, `g++` so `node-pty` can compile; RDP needs FreeRDP installed). `npm run smoke -- <built executable>` is the end-to-end test the pipeline runs. Native modules (`node-pty`, `serialport`) ship Windows prebuilds, so no Visual Studio is needed.
 
 - macOS zips from any computer: `python tools/build-mac-zip.py` (needs `npm ci` first) -> `dist-local/mac/`.
+- FreeRDP for macOS (so RDP works without Homebrew) has to be compiled on a Mac, once per CPU type: `bash tools/build-freerdp-mac.sh` -> `dist-local/freerdp-mac-<arm64|x64>.tar.gz`. Put that file in `dist-local/` on the computer that runs `build-mac-zip.py`, which then adds it to the zip for that CPU type.
 
 ## Layout
 

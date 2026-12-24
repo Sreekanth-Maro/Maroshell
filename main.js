@@ -842,11 +842,12 @@ ipcMain.handle('rdp:install-freerdp', () => new Promise(resolve => {
   c.on('exit', code => resolve(code === 0 && freerdpBin(env) ? { ok: true } : { ok: false, error: code === 126 || code === 127 ? 'Permission was not granted.' : 'Install did not finish (code ' + code + '). ' + out.trim().split('\n').slice(-2).join(' ') }));
 }));
 // The AppImage and .deb carry their own FreeRDP (resources/freerdp: the client plus its libraries); a system FreeRDP is the fallback.
-const freerdpDir = () => app.isPackaged ? path.join(process.resourcesPath, 'freerdp') : path.join(__dirname, 'build', 'freerdp');
+// The macOS zip runs under Electron's own executable name, so app.isPackaged is false there: look in the app's Resources folder first in every case.
+const freerdpDir = () => { const r = process.resourcesPath && path.join(process.resourcesPath, 'freerdp'); return (app.isPackaged || (r && fs.existsSync(r))) ? r : path.join(__dirname, 'build', IS_MAC ? 'freerdp-mac' : 'freerdp'); };
 function freerdpBin(base) {
   if (!process.env.MARO_NO_BUNDLED_FREERDP) {
-    const dir = freerdpDir(), b = path.join(dir, 'bin', 'xfreerdp3');
-    if (fs.existsSync(b)) return { bin: b, bundled: true, env: { ...base, LD_LIBRARY_PATH: path.join(dir, 'lib') + (base.LD_LIBRARY_PATH ? ':' + base.LD_LIBRARY_PATH : '') } };
+    const dir = freerdpDir(), b = P.bundledFreerdp(dir);
+    if (b) return { bin: b, bundled: true, env: IS_MAC ? base : { ...base, LD_LIBRARY_PATH: path.join(dir, 'lib') + (base.LD_LIBRARY_PATH ? ':' + base.LD_LIBRARY_PATH : '') } }; // macOS: the libraries are found next to the program (@executable_path/../lib)
   }
   base = P.withBrew(base); const bin = P.findExe(P.FREERDP_BINS, base.PATH); return bin ? { bin, bundled: false, env: base } : null;
 }

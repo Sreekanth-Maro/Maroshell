@@ -22,3 +22,16 @@ MaroShell is licensed under MIT + Commons Clause (see `LICENSE`); the components
 MPL-2.0 is file-level: if you modify noVNC's own files you must publish those modifications under MPL-2.0. MaroShell's own code is unaffected.
 
 "MobaXterm" is a trademark of Mobatek. MaroShell is an independent project and is not affiliated with or endorsed by Mobatek.
+
+## FreeRDP for macOS (Apple Silicon download)
+
+The macOS download includes a FreeRDP build (SDL client, `tools/build-freerdp-mac.sh`) under `MaroShell.app/Contents/Resources/freerdp`, unmodified, with these libraries next to it. Licence texts are in `freerdp/licenses` where the project ships one.
+
+| Component | License |
+|---|---|
+| [FreeRDP](https://www.freerdp.com/) 3.x | Apache-2.0 |
+| [OpenSSL](https://www.openssl.org/) 3 | Apache-2.0 |
+| [SDL 3](https://libsdl.org/) and SDL3_ttf | zlib |
+| FreeType (with HarfBuzz, Graphite2, libpng, Brotli) | FreeType License / MIT / LGPL-2.1+ or GPL or MPL (Graphite2) / libpng License / MIT |
+| GLib, PCRE2, gettext (libintl) | LGPL-2.1+, BSD, LGPL-2.1+ (dynamic libraries; you can replace them) |
+| Jansson, uriparser | MIT, BSD-3-Clause |

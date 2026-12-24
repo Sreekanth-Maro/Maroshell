@@ -38,13 +38,15 @@ Every release on the [Releases page](https://github.com/Sreekanth-Maro/Maroshell
 | **Windows 10/11** (64-bit) | `MaroShell-Setup-<version>.exe` | Run it (no admin rights needed). The installer is **not code-signed**, so SmartScreen may warn: choose *More info → Run anyway*. Uninstalling keeps your sessions. |
 | **Linux** (any distro, 64-bit) | `MaroShell-<version>-linux-x64.AppImage` | `chmod +x MaroShell-*.AppImage && ./MaroShell-*.AppImage`. No install needed, and it can update itself in one click. |
 | **Debian / Ubuntu** | `MaroShell-<version>-linux-x64.deb` | `sudo apt install ./MaroShell-*-linux-x64.deb`. Updates itself too, asking for your password. |
-| **macOS** 13+ | `MaroShell-<version>-mac-arm64.zip` (Apple Silicon: M1 and later) or `MaroShell-<version>-mac-x64.zip` (Intel) | Unzip, then in Terminal run `bash open-maroshell.command` in that folder. The app is **not notarized by Apple**, so macOS shows security warnings and asks for your Mac password for the Keychain: follow **[macOS, step by step](#macos-step-by-step)**. No self-update: download the next zip and repeat. |
+| **macOS** 13+ | `MaroShell-<version>-mac-arm64.zip` (Apple Silicon: M1 and later) or `MaroShell-<version>-mac-x64.zip` (Intel) | Unzip, then in Terminal run `bash open-maroshell.command` in that folder. **RDP is built in** (Apple Silicon download). The app is **not notarized by Apple**, so macOS shows security warnings and asks for your Mac password for the Keychain: follow **[macOS, step by step](#macos-step-by-step)**. No self-update: download the next zip and repeat. |
 
 **Linux extras (all optional):** RDP works out of the box because both Linux downloads include their own FreeRDP (a system FreeRDP is used only if the bundled one is missing). `mosh` is needed for Mosh sessions, `gnome-keyring` or KWallet so saved passwords are encrypted (not needed if you use your own encryption password, but needed for "Remember it on this computer"), and your user must be in the `dialout` group for serial ports. The Linux builds need glibc 2.39 or newer (Ubuntu 24.04+, Debian 13+, Fedora 40+).
 
 **All versions:** every released version is listed at [github.com/Sreekanth-Maro/Maroshell/tags](https://github.com/Sreekanth-Maro/Maroshell/tags). To get the installer for a version, open it from there (or from the Releases page) and download `MaroShell-Setup-<version>.exe` under *Assets*. The *Source code* archives are not the installer.
 
 ## macOS, step by step
+
+*A standalone copy of this guide for websites and handouts, with a troubleshooting table and FAQ, is in [docs/macos-install.md](docs/macos-install.md).*
 
 MaroShell for macOS is **not signed with an Apple Developer ID and not notarized** (Apple charges US$99 a year for that). The app is the same code that runs on Windows and Linux, but macOS cannot check who made it, so it shows warnings the first time. Nothing is wrong with the file: you only have to allow it once. Needs **macOS 13 (Ventura) or newer**.
 
@@ -85,7 +87,7 @@ MaroShell stores one random key in your login Keychain and uses it to **encrypt 
 Install [Homebrew](https://brew.sh) if you do not have it, then:
 | For | Run in Terminal |
 |---|---|
-| **RDP** (Windows Remote Desktop) | `brew install freerdp`. MaroShell then opens the remote desktop in FreeRDP's own window. Without it the RDP tab shows this command. |
+| **RDP** (Windows Remote Desktop) | **Nothing to install on Apple Silicon:** FreeRDP is inside the app, and the remote desktop opens in its own window. The Intel download does not include it yet: run `brew install freerdp` there. |
 | **X11 forwarding** (graphical programs from a server) | `brew install --cask xquartz`, then log out and in once |
 | **Mosh** sessions | `brew install mosh` |
 
@@ -149,7 +151,7 @@ The bar for RDP reads the remote Windows machine over WMI/WinRM with the saved R
 
 ## Known limitations
 
-- **macOS:** the app is not notarized (that needs a paid Apple Developer account), so Gatekeeper asks you to confirm it once (see Install), and it cannot update itself. **RDP** needs FreeRDP (`brew install freerdp`) and opens in its own window; there is no embedded RDP tab, and no monitoring bar for RDP hosts (that needs Windows). **X11 forwarding** needs XQuartz. WSL does not exist on a Mac. Saved passwords are protected by the macOS Keychain. Tested by hand on an Apple Silicon Mac; Intel Macs run the same code but have not been tried.
+- **macOS:** the app is not notarized (that needs a paid Apple Developer account), so Gatekeeper asks you to confirm it once (see Install), and it cannot update itself. **RDP** uses FreeRDP, which is **included in the Apple Silicon download** (the Intel download needs `brew install freerdp`); it opens in its own window, not inside the tab, and there is no monitoring bar for RDP hosts (that needs Windows). **X11 forwarding** needs XQuartz. WSL does not exist on a Mac. Saved passwords are protected by the macOS Keychain. Tested by hand on an Apple Silicon Mac; Intel Macs run the same code but have not been tried.
 
 - **X11 forwarding** (`ssh -X` style, a checkbox on SSH sessions) needs an X server on your computer: the desktop's own on Linux, or one you install on Windows (VcXsrv, X410, Xming). MaroShell has no X server of its own. WSL GUI apps work through WSLg.
 - **Mosh** needs `mosh` installed: inside your WSL distribution on Windows, on the machine itself on Linux.

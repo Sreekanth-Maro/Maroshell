@@ -212,7 +212,6 @@ async function localMenu(e) {
   const list = await api.shells(); if (!list.length) return setStatus('No shells found');
   menu(e, list.map(s => [s.name, () => connect({ type: 'local', name: s.name, shellId: s.id })]));
 }
-$('btnLocalMenu').onclick = () => localMenu(btnPos($('btnLocal')));
 $('btnLocal').oncontextmenu = e => { e.preventDefault(); localMenu(e); };
 const recheck = () => { status = {}; renderTree(); setStatus('Checking connectivity…'); checkAll().then(() => setStatus('Connectivity checked')); };
 const doExport = async () => { if (!(await ensureUnlocked('Enter your encryption password to export your sessions.'))) return; try { const r = await api.sessions.export(); if (r?.error) setStatus(r.error); else if (r && r.count != null) setStatus(`Exported ${r.count} sessions`); } catch (e) { setStatus('Export failed: ' + e.message); } };
@@ -308,7 +307,7 @@ async function connect(cfg, splitDir, replaceLeaf) {
   const ws = rep ? rep.ws : parent ? parent.ws : newWorkspace(cfg);
 
   const el = document.createElement('div'); el.className = 'leaf';
-  const panel = cls => `<div class="sftp ${cls}"><div class="bar"><button data-a="up" title="Parent">⬆</button><button data-a="ref" title="Refresh">⟳</button><button data-a="up2" title="Upload">⇧ Up</button><button data-a="down" title="Download selected">⇩ Down</button><button data-a="mk" title="New folder">＋📁</button><button data-a="del" title="Delete">🗑</button></div><input class="path">${type === 'ssh' ? '<label class="follow" title="When on, this panel jumps to the folder you cd into in the terminal (Linux servers)"><input type="checkbox" class="fol"> Follow terminal folder</label>' : ''}<div class="note hidden"></div><div class="files"></div></div>`;
+  const panel = cls => `<div class="sftp ${cls}"><div class="bar"><button data-a="up" title="Parent">⬆</button><button data-a="ref" title="Refresh">⟳</button><button data-a="up2" title="Upload">⇧ Up</button><button data-a="down" title="Download selected">⇩ Down</button><button data-a="mk" title="New folder">＋📁</button><button data-a="del" title="Delete">🗑</button></div><input class="path">${type === 'ssh' ? '<label class="follow" title="When on, this panel jumps to the folder you cd into in the terminal (Linux servers)"><input type="checkbox" class="fol"> Follow terminal folder</label>' : ''}<div class="files"></div></div>`;
   const body = type === 'vnc' ? '<div class="vnc"></div>'
     : type === 'rdp' ? '<div class="rdp"><div class="rdpmsg"></div></div>'
     : FILEONLY.includes(type) ? panel('full')
@@ -587,7 +586,7 @@ function setFollow(on) {
   setStatus(on ? 'SFTP panel follows the terminal folder' : 'Follow terminal folder off');
 }
 const isTermReply = d => /^\x1b\[[?>]?[\d;]*c$|^\x1b\[\d+;\d+R$|^\x1b\](?:4|10|11|12|104);[^\x07\x1b]*(?:\x07|\x1b\\)$|^\x1b\[\??[\d;]+\$y$|^\x1b\[[IO]$|^\x1bP[^]*\x1b\\$/.test(d);
-function followTo(t, p) { if (!followOn || !t || !t.sftpEl || !t.live || (t.cfg.type || 'ssh') !== 'ssh') return; if (p === t.cwd) return sftpOk(t); sftpGo(t, p, false, true); } // back in the folder the panel already shows: nothing to open, and the note about the other folder is out of date // only SSH sessions have a file browser to follow
+function followTo(t, p) { if (!followOn || !t || !t.sftpEl || !t.live || (t.cfg.type || 'ssh') !== 'ssh') return; if (p === t.cwd) return sftpOk(t); sftpGo(t, p, false, true); } // only SSH sessions have a file browser to follow
 api.cwd.onData((id, p) => followTo(tabs.get(id), p));
 // After "su -" / "sudo -i" the login user cannot read the root shell's folder on the server (another user's /proc), but that shell's prompt title
 // says it ("root@host: /etc"). Used only for another user on the same machine; titles from other machines (ssh from inside the terminal) are ignored.
@@ -786,10 +785,8 @@ function setupSftp(t) {
 // An SFTP error shown in the status bar is remembered, so the next folder that opens fine can take it away again (it used to stay there for good).
 function sftpFail(t, msg) { if (t) t.sftpErr = msg; setStatus(msg); }
 function sftpOk(t) {
-  const n = t.sftpEl.querySelector('.note'); if (n) { n.classList.add('hidden'); n.textContent = ''; }
   if (t.sftpErr) { if ($('stext').textContent === t.sftpErr) setStatus(`Connected: ${t.cfg.name || t.cfg.host}`); t.sftpErr = null; }
 }
-const friendlyErr = (e, who) => /permission denied/i.test(e) ? `no permission for ${who || 'this user'}` : String(e).replace(/^Error:\s*/, '');
 function report(r, verb, t) {
   if (!r.ok) return sftpFail(t, 'SFTP error: ' + r.error);
   if (r.data && r.data.canceled) return;
@@ -806,8 +803,8 @@ async function sftpGo(t, dir, auto, follow) {
   if (!r.ok) {
     if (auto) return;
     // Following the terminal is not something you asked for: a folder the login user may enter but not list (typical for what docker cp creates,
-    // or a root-only folder after su) must not raise an error. The panel stays where it was and says why, quietly, inside the panel.
-    if (follow) { const n = t.sftpEl.querySelector('.note'); if (n) { n.textContent = `🔒 The terminal is in ${dir}, which this panel cannot open (${friendlyErr(r.error, t.cfg.username)}). It stays on ${t.cwd}.`; n.classList.remove('hidden'); } return; }
+    // or a root-only folder after su) must not raise an error or show any message.
+    if (follow) return; // the terminal is somewhere this panel cannot list (docker cp, sudo -i ...): stay on the current folder, say nothing
     return sftpFail(t, 'SFTP: ' + r.error);
   }
   if (!auto) sftpOk(t);
@@ -1121,7 +1118,7 @@ if (ON_LINUX || ON_MAC) { // Linux and macOS keep the system's own title bar, so
   $('toolbar').insertBefore(sp, $('btnSettings')); $('toolbar').insertBefore($('updPill'), $('btnSettings')); $('titlebar').remove();
 }
 if (ON_MAC) { // shortcuts are shown the Mac way
-  const tip = { btnNew: ['New session (', '⌘N)'], btnLocal: ['Local terminal (', '⌘T). Right-click, or use the arrow, to choose the shell'], btnSplit: ['Split the terminal: right (', '⌘D) or down (⌘⇧D)'], btnSplitCopy: ['Copy (', '⌘C)'], btnPaste: ['Paste (', '⌘V)'], btnClear: ['Clear the terminal screen and scrollback (', '⌘K)'], btnFind: ['Find (', '⌘F)'] };
+  const tip = { btnNew: ['New session (', '⌘N)'], btnLocal: ['Local terminal (', '⌘T). Right-click to choose the shell'], btnSplit: ['Split the terminal: right (', '⌘D) or down (⌘⇧D)'], btnSplitCopy: ['Copy (', '⌘C)'], btnPaste: ['Paste (', '⌘V)'], btnClear: ['Clear the terminal screen and scrollback (', '⌘K)'], btnFind: ['Find (', '⌘F)'] };
   for (const [id, [a, b]] of Object.entries(tip)) { const el = $(id); if (el) el.title = a + b; }
   const w = $('welcome').querySelectorAll('p'); if (w[0]) w[0].innerHTML = 'Double-click a saved session · <b>⌘N</b> new session · <b>⌘T</b> local terminal · <b>⌘D</b> split'; if (w[1]) w[1].innerHTML = 'Copy: select text (auto) or ⌘C &nbsp;·&nbsp; Paste: right-click or ⌘V &nbsp;·&nbsp; Clear: ⌘K &nbsp;·&nbsp; Ctrl+C always goes to the remote program';
 }

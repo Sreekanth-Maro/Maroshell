@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.9.1
+**RDP is built into the Apple Silicon (M-series) Mac download, and two Local-terminal / file-panel tweaks.**
+
+- **macOS RDP without Homebrew.** The Apple Silicon zip now contains FreeRDP 3.35 (a small build of its SDL client with the handful of libraries it needs, signed on your Mac by the setup script), so RDP tabs work out of the box; the remote desktop opens in its own window. The Intel zip does not include it yet (`brew install freerdp` there). `tools/build-freerdp-mac.sh` builds it on any Mac, and `tools/build-mac-zip.py` adds it to the zip.
+- **Local button is back to a single button** (no extra arrow beside it). Click it for your default shell; **right-click it** to choose PowerShell, Command Prompt, PowerShell 7, Git Bash (macOS and Linux: the shells in `/etc/shells`). The *Shell* box in a Local session is unchanged.
+- **No message when the file panel cannot follow the terminal.** After `sudo -i` or `cd /root` (or into any folder the login user cannot list), the panel now just stays on its current folder. The small orange note that 2.8.1 showed there is gone.
+- Shell scripts in the repository keep Unix line endings (`.gitattributes`), so they run on a Mac or Linux when copied from Windows.
+
 ## 2.9.0
 **macOS.** MaroShell now runs on macOS 13 or newer, on Apple Silicon and Intel Macs.
 

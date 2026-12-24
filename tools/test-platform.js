@@ -42,4 +42,11 @@ t('withBrew adds the Homebrew folders on macOS only, and keeps the rest of the e
 });
 t('the platform flags are exclusive and match this computer', () => { assert.strictEqual([P.IS_WIN, P.IS_LINUX, P.IS_MAC].filter(Boolean).length, ['win32', 'linux', 'darwin'].includes(process.platform) ? 1 : 0); assert.strictEqual(P.IS_MAC, process.platform === 'darwin'); });
 t('FreeRDP is also looked for under its SDL names (what Homebrew installs)', () => { assert.ok(P.FREERDP_BINS.includes('sdl-freerdp3') && P.FREERDP_BINS.includes('sdl-freerdp') && P.FREERDP_BINS.includes('xfreerdp')); });
+t('bundledFreerdp picks the program that ships inside the app, per platform', () => {
+  const have = list => f => list.includes(f.replace(/\\/g, '/'));
+  assert.strictEqual(P.bundledFreerdp('/r/freerdp', 'linux', have(['/r/freerdp/bin/xfreerdp3'])), path.join('/r/freerdp', 'bin', 'xfreerdp3'));
+  assert.strictEqual(P.bundledFreerdp('/r/freerdp', 'darwin', have(['/r/freerdp/bin/sdl-freerdp3', '/r/freerdp/bin/xfreerdp'])), path.join('/r/freerdp', 'bin', 'sdl-freerdp3'));
+  assert.strictEqual(P.bundledFreerdp('/r/freerdp', 'darwin', have(['/r/freerdp/bin/sdl-freerdp'])), path.join('/r/freerdp', 'bin', 'sdl-freerdp'));
+  assert.strictEqual(P.bundledFreerdp('/r/freerdp', 'darwin', have([])), null); assert.strictEqual(P.bundledFreerdp('/r/freerdp', 'win32', have(['/r/freerdp/bin/xfreerdp3'])), null);
+});
 console.log(`\n${n} passed` + (process.exitCode ? ', some FAILED' : ''));
